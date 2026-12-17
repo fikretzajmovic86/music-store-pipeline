@@ -28,7 +28,7 @@
 **Goals**
 - [x] P1 step 2: `scripts/load_chinook.sql`, 9 tables in `raw`, script passes twice in a row
 - [x] P1 step 3: profiling and `docs/source-model.md`, row counts match expected results
-- [ ] Questions 1 to 9 in `sql/p1/` (whatever is left moves to Friday morning)
+- [ ] Questions 1 to 9 in `sql/p1/` (whatever is left moves to Friday morning) - Q1 to Q5 done
 
 **Done**
 - Catch-up: SQLBolt lessons 1 to 5, DuckDB "SQLite Extension" page.
@@ -36,6 +36,10 @@
   Runs twice in a row without errors.
 - `docs/source-model.md`: grain, PK, FK, nulls and date ranges for 9 tables, Mermaid diagram.
   All 9 row counts match the expected results. InvoiceLineId is unique (2,240 / 2,240).
+- Source attached `READ_ONLY`; `requirements.txt` pinned (duckdb, pytest, requests).
+- Questions 1 to 5 in `sql/p1/`, each with the question, the grain of the result, the query and a check.
+  All match the expected results: Q1 row counts, Q2 USA 13 / Canada 8 / Brazil 5 / France 5 / Germany 4,
+  Q3 2,328.60 / 412 / 5.65, Q4 revenue per year, Q5 Iron Maiden 138.60 at the top.
 
 **Learned**
 - Grain of `InvoiceLine`: one row is one track sold on one invoice (UnitPrice, Quantity).
@@ -52,6 +56,18 @@
   A primary key is proven with `COUNT(*)` vs `COUNT(DISTINCT ...)`.
 - Self-reference: `Employee.ReportsTo` points to `Employee`, like `UIView.superview` is a `UIView`.
 - Composite key: in PlaylistTrack, only PlaylistId and TrackId together are unique.
+- Grain of a result: what one row of the query output represents (not the source table).
+- `UNION ALL` stacks results; a text literal like `'Album' AS table_name` adds a label column.
+  Column names come from the first `SELECT`.
+- `AS` after a table in `FROM` is a table alias, not a column. Columns come only from the `SELECT` list.
+- Subquery in `FROM`: a grouped query used as a table, e.g. to sum all groups as a check.
+- Scalar subquery: `(SELECT COUNT(*) FROM ...)` inside `SELECT` returns one value.
+- Check pattern: the sum over all groups (without `LIMIT`) must equal the known total.
+- After joins, `COUNT(*)` must still equal the starting grain (2,240 lines): more rows means
+  fan-out, fewer means the join dropped rows.
+- Group by the key (`ArtistId`), not only the name, because two artists can share a name.
+- Ties: add a second column to `ORDER BY` so the order is stable between runs.
+- Money as DOUBLE shows `2328.6` instead of `2328.60`; round sums, and round at the end.
 
 **Got stuck on**
 - The docs example uses `ATTACH ... ; USE sakila;`. Its goal is to read a SQLite file, mine is to
@@ -59,6 +75,9 @@
 - `AS chinook` on its own line after `;` was a separate statement. The order is path, `AS name`, `(TYPE ...)`.
 - `<Album>` placeholders copied literally gave `syntax error at or near "<"`.
 - I first thought `Employee.ReportsTo` points to Artist. It points to Employee: the manager is an employee too.
+- `SHOW TABLES` showed nothing: it lists only the current schema (`main`). `SHOW ALL TABLES` shows `raw`.
+- In the DuckDB CLI a statement without `;` just waits for more input.
+- `code file.sql` opens a tab, but the file exists only after `Cmd+S` (white dot = unsaved).
 
 **Tomorrow (Day 3)**
 - ___
