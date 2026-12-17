@@ -31,7 +31,8 @@
 - [x] Questions 1 to 9 in `sql/p1/`, all match the expected results
 
 **Done**
-- Catch-up: SQLBolt lessons 1 to 12, DuckDB "SQLite Extension" and "Window Functions" pages.
+- Catch-up: SQLBolt lessons 1 to 12, DuckDB "SQLite Extension" and "Window Functions" pages,
+  Python tutorial chapter 4 (evening).
 - `scripts/load_chinook.sql`: attaches the SQLite file, creates schema `raw`, copies 9 tables.
   Runs twice in a row without errors.
 - `docs/source-model.md`: grain, PK, FK, nulls and date ranges for 9 tables, Mermaid diagram.
@@ -93,6 +94,11 @@
 - `GROUP BY` changes the grain (one row per group); a window function keeps it (every row stays)
   and adds the group's value, so detail and total can sit in the same row.
 - Window functions run after `WHERE`, so `rn = 1` is filtered in an outer query, a CTE, or with `QUALIFY`.
+- Python: `else` on a loop runs only when the loop ends without `break`.
+- Python: a default value is evaluated once, when the function is defined. A mutable default
+  (`items=[]`) is shared between calls; use `items=None` and create the list inside.
+- Python: in `def f(a, /, b, *, c)`, `a` is positional-only, `c` is keyword-only, `b` is either.
+  Keyword-only options (e.g. `retries=3`) make calls readable.
 
 **Got stuck on**
 - The docs example uses `ATTACH ... ; USE sakila;`. Its goal is to read a SQLite file, mine is to
@@ -109,5 +115,5 @@
   call the Frankfurter API by hand, Friday checkpoint and self-assessment.
 - Stretch P1: months with falling revenue (`LAG`), best-selling track per genre with a tie decision,
   `EXPLAIN ANALYZE` on question 5.
-- Catch-up: Python tutorial chapter 4, "Fundamentals of Data Engineering" chapter 1.
+- Catch-up: "Fundamentals of Data Engineering" chapter 1 (Python chapter 4 done on Day 2).
 - answers.md: WHERE vs QUALIFY.
