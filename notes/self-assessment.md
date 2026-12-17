@@ -1,13 +1,15 @@
-# Self-check (16.12.2026)
+# Self-check (16 Dec 2026)
 
-| Oblast | Pitanja | Rezultat |
+| Area | Questions | Result |
 | --- | --- | --- |
 | SQL | 1 pass, 2 pass, 3 (bonus) partly | Pass |
 | Python | 4 partly, 5 partly | Partly |
 | Git | 6 pass, 7 pass | Pass |
-| Komandna linija | 8 partly, 9 partly | Partly |
+| Command line | 8 partly, 9 partly | Partly |
 
 # Self-assessment
+
+Scale: 1 = new to me, 2 = can do with help, 3 = can do alone, 4 = can explain to others.
 
 | Skill | Start | End |
 | --- | --- | --- |
