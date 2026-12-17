@@ -19,3 +19,4 @@ SELECT 'MediaType' AS table_name, COUNT(*) AS row_count FROM raw.MediaType
 UNION ALL
 SELECT 'Track' AS table_name, COUNT(*) AS row_count FROM raw.Track
 ORDER BY table_name;
+
