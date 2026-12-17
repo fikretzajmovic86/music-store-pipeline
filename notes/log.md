@@ -27,13 +27,15 @@
 
 **Goals**
 - [x] P1 step 2: `scripts/load_chinook.sql`, 9 tables in `raw`, script passes twice in a row
-- [ ] P1 step 3: profiling and `docs/source-model.md`, row counts match expected results
+- [x] P1 step 3: profiling and `docs/source-model.md`, row counts match expected results
 - [ ] Questions 1 to 9 in `sql/p1/` (whatever is left moves to Friday morning)
 
 **Done**
 - Catch-up: SQLBolt lessons 1 to 5, DuckDB "SQLite Extension" page.
 - `scripts/load_chinook.sql`: attaches the SQLite file, creates schema `raw`, copies 9 tables.
   Runs twice in a row without errors.
+- `docs/source-model.md`: grain, PK, FK, nulls and date ranges for 9 tables, Mermaid diagram.
+  All 9 row counts match the expected results. InvoiceLineId is unique (2,240 / 2,240).
 
 **Learned**
 - Grain of `InvoiceLine`: one row is one track sold on one invoice (UnitPrice, Quantity).
@@ -46,13 +48,17 @@
 - Reading a `Parser Error`: `LINE 1` is the first line of the statement, not of the file. `^` points at the problem.
 - `CREATE OR REPLACE` instead of `IF NOT EXISTS`: raw must be an exact copy of the source,
   and every run gives the same result (idempotent).
+- `SUMMARIZE` profiles a whole table at once, but `approx_unique` is an estimate.
+  A primary key is proven with `COUNT(*)` vs `COUNT(DISTINCT ...)`.
+- Self-reference: `Employee.ReportsTo` points to `Employee`, like `UIView.superview` is a `UIView`.
+- Composite key: in PlaylistTrack, only PlaylistId and TrackId together are unique.
 
 **Got stuck on**
 - The docs example uses `ATTACH ... ; USE sakila;`. Its goal is to read a SQLite file, mine is to
   copy it into another database, so `USE` would have sent `CREATE` statements into the SQLite file.
 - `AS chinook` on its own line after `;` was a separate statement. The order is path, `AS name`, `(TYPE ...)`.
 - `<Album>` placeholders copied literally gave `syntax error at or near "<"`.
-- ___
+- I first thought `Employee.ReportsTo` points to Artist. It points to Employee: the manager is an employee too.
 
 **Tomorrow (Day 3)**
 - ___
