@@ -6,9 +6,9 @@
 
 INSTALL AND LOAD sqlite;
 
--- 2. Attach data/Chinook_Sqlite.sqlite as the source (read only, no USE)
+-- 2. Attach data/Chinook_Sqlite.sqlite as the source, read only (no USE)
 
-ATTACH 'data/Chinook_Sqlite.sqlite' AS chinook (TYPE SQLITE);
+ATTACH 'data/Chinook_Sqlite.sqlite' AS chinook (TYPE SQLITE, READ_ONLY);
 
 -- 3. Schema raw
 
