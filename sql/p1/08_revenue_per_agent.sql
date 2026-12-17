@@ -21,7 +21,7 @@ JOIN revenue   r  ON r.SupportRepId  = e.EmployeeId
 ORDER BY revenue DESC, agent;
 
 -- Check: the result of the main query must cover all customers (59)
--- and all revenue (2,328.60); if a join lost an agent, these sums would be lower
+-- and all revenue (2,328.60), if a join lost an agent, these sums would be lower
 WITH customers AS (
     SELECT SupportRepId, COUNT(*) AS customers
     FROM raw.Customer

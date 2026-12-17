@@ -31,7 +31,7 @@
 - [x] Questions 1 to 9 in `sql/p1/`, all match the expected results
 
 **Done**
-- Catch-up: SQLBolt lessons 1 to 5, DuckDB "SQLite Extension" page.
+- Catch-up: SQLBolt lessons 1 to 12, DuckDB "SQLite Extension" and "Window Functions" pages.
 - `scripts/load_chinook.sql`: attaches the SQLite file, creates schema `raw`, copies 9 tables.
   Runs twice in a row without errors.
 - `docs/source-model.md`: grain, PK, FK, nulls and date ranges for 9 tables, Mermaid diagram.
@@ -43,7 +43,8 @@
 - Q6 top genres (Rock 826.65 at the top), Q7 tracks never sold (1,519, same with NOT EXISTS and LEFT JOIN).
 - Q8 revenue per support agent (Jane Peacock 833.04, 21 customers), Q9 who reports to whom
   (8 rows, Andrew Adams has no manager).
-- `notes/answers.md` started: P1 question 1 answered, the others open.
+- `notes/answers.md`: P1 questions 1, 2 and 4 answered, question 3 answered for WHERE vs HAVING
+  (QUALIFY on Day 3).
 
 **Learned**
 - Grain of `InvoiceLine`: one row is one track sold on one invoice (UnitPrice, Quantity).
@@ -84,6 +85,14 @@
 - Self-join: the same table twice with two aliases (`e` employee, `m` manager). `LEFT JOIN` keeps
   the employee without a manager.
 - `COUNT(*) FILTER (WHERE ...)` counts only the rows that match a condition.
+- `WHERE` filters rows before grouping, `HAVING` filters groups after grouping (can use aggregates).
+- Window functions: `PARTITION BY` splits rows into groups and the function restarts in each group;
+  `ORDER BY` inside `OVER` sets the numbering order, not the output order.
+- `ROW_NUMBER()` needs a unique `ORDER BY`: add the key as a tie-breaker (customer 2 has
+  invoices 1 and 196, both 1.98).
+- `GROUP BY` changes the grain (one row per group); a window function keeps it (every row stays)
+  and adds the group's value, so detail and total can sit in the same row.
+- Window functions run after `WHERE`, so `rn = 1` is filtered in an outer query, a CTE, or with `QUALIFY`.
 
 **Got stuck on**
 - The docs example uses `ATTACH ... ; USE sakila;`. Its goal is to read a SQLite file, mine is to
@@ -96,4 +105,9 @@
 - `code file.sql` opens a tab, but the file exists only after `Cmd+S` (white dot = unsaved).
 
 **Tomorrow (Day 3)**
-- ___
+- Core: questions 10 to 12 with checks (window functions, `QUALIFY`), P1 pull request,
+  call the Frankfurter API by hand, Friday checkpoint and self-assessment.
+- Stretch P1: months with falling revenue (`LAG`), best-selling track per genre with a tie decision,
+  `EXPLAIN ANALYZE` on question 5.
+- Catch-up: Python tutorial chapter 4, "Fundamentals of Data Engineering" chapter 1.
+- answers.md: WHERE vs QUALIFY.
