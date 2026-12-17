@@ -28,7 +28,7 @@
 **Goals**
 - [x] P1 step 2: `scripts/load_chinook.sql`, 9 tables in `raw`, script passes twice in a row
 - [x] P1 step 3: profiling and `docs/source-model.md`, row counts match expected results
-- [ ] Questions 1 to 9 in `sql/p1/` (whatever is left moves to Friday morning) - Q1 to Q5 done
+- [x] Questions 1 to 9 in `sql/p1/`, all match the expected results
 
 **Done**
 - Catch-up: SQLBolt lessons 1 to 5, DuckDB "SQLite Extension" page.
@@ -40,6 +40,10 @@
 - Questions 1 to 5 in `sql/p1/`, each with the question, the grain of the result, the query and a check.
   All match the expected results: Q1 row counts, Q2 USA 13 / Canada 8 / Brazil 5 / France 5 / Germany 4,
   Q3 2,328.60 / 412 / 5.65, Q4 revenue per year, Q5 Iron Maiden 138.60 at the top.
+- Q6 top genres (Rock 826.65 at the top), Q7 tracks never sold (1,519, same with NOT EXISTS and LEFT JOIN).
+- Q8 revenue per support agent (Jane Peacock 833.04, 21 customers), Q9 who reports to whom
+  (8 rows, Andrew Adams has no manager).
+- `notes/answers.md` started: P1 question 1 answered, the others open.
 
 **Learned**
 - Grain of `InvoiceLine`: one row is one track sold on one invoice (UnitPrice, Quantity).
@@ -68,6 +72,18 @@
 - Group by the key (`ArtistId`), not only the name, because two artists can share a name.
 - Ties: add a second column to `ORDER BY` so the order is stable between runs.
 - Money as DOUBLE shows `2328.6` instead of `2328.60`; round sums, and round at the end.
+- "Never sold" needs rows without a match: `NOT EXISTS`, or `LEFT JOIN` + `WHERE right_pk IS NULL`.
+  An inner join drops exactly those rows.
+- `WHERE` runs after the join. `IS NULL` on the right table's PK keeps the unmatched rows;
+  any other filter on the right table (e.g. `> 1`, `= 5`) drops the NULL rows and turns the LEFT JOIN
+  into an inner join, because a comparison with NULL is never true.
+- `COUNT(*)` on InvoiceLine counts sales (2,240), `COUNT(DISTINCT TrackId)` counts tracks (1,984).
+- Two numbers with different grains in one row (revenue from invoices, count of customers):
+  aggregate each at its own grain in a CTE (`WITH ... AS`), then join the results. Nothing multiplies.
+- A check must test the output of the main query, not only the source table.
+- Self-join: the same table twice with two aliases (`e` employee, `m` manager). `LEFT JOIN` keeps
+  the employee without a manager.
+- `COUNT(*) FILTER (WHERE ...)` counts only the rows that match a condition.
 
 **Got stuck on**
 - The docs example uses `ATTACH ... ; USE sakila;`. Its goal is to read a SQLite file, mine is to
