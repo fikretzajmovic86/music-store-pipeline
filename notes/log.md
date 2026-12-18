@@ -163,6 +163,7 @@
   The runs met 429, 5xx (503, 520, 522) and read timeouts; every month succeeded after retries.
 - Stretch P2 (metadata column): `raw.rates` has `source_file` and `loaded_at`. Idempotency is claimed
   for the data columns; tests compare `SELECT * EXCLUDE (loaded_at)`. 40 tests pass.
+- answers.md: all five P2 questions answered.
 - Catch-up checked with questions: Python tutorial chapters 5 and 7, pytest "Get Started",
   requests quickstart, argparse, logging (read before; all answers correct).
 

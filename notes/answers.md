@@ -84,10 +84,33 @@ key, so it is never NULL in a real row: NULL there can only mean "no match".
 
 ## P2: Daily rates ingestion
 
-Early notes from step 3 (calling the API by hand). To be completed when P2 is done.
-
 ### 1. What does idempotent mean, and how did you make this script idempotent?
-___
+Idempotent means that one run or ten runs with the same input give the same end state. A rerun
+after a failure repairs the result instead of doubling it: no duplicate rows, no half-written files.
+
+Ingest (`ingest_rates.py`):
+- The period comes only from the arguments, never from `datetime.now()`, so every run sends the
+  same requests.
+- One file per month with a fixed name, `YYYY-MM.json`. A rerun replaces the file, never appends.
+- The bytes are written exactly as received, so the same response gives a byte-identical file.
+- Atomic write (temp file, `fsync`, `os.replace`): after a crash there is either the old complete
+  file or the new complete file, never half of one. A leftover `.tmp` is ignored by the load.
+- One failed month does not stop the run; a rerun of only that month repairs it.
+
+Load (`load_rates.py`):
+- Full refresh with `CREATE OR REPLACE TABLE` from all `*.json`. Nothing is added to existing rows,
+  so a rerun cannot double them. Only `*.json` is read, never `*.tmp`.
+- The replace and the checks run in one transaction; if a check fails, `ROLLBACK` keeps the old table.
+- Deterministic content: explicit column types, the file name instead of the full path, a fixed
+  `ORDER BY`.
+- `loaded_at` is metadata and changes on purpose. Idempotency is claimed for the data columns;
+  tests compare the table without `loaded_at`.
+
+Proof: a second full run gave 61 files with the same checksums and again 1,327 rows.
+
+Limitation: the scripts are idempotent only while the source is stable. If the ECB corrected an old
+rate, a rerun would write the new value. That is what we want, but "the same result" assumes the
+same source data.
 
 ### 2. Why does the raw layer keep the duplicate dates?
 When a month starts on a weekend or holiday, the API also returns the last rate before it, so
@@ -100,7 +123,43 @@ one place later, in `stg_rates` (1,327 raw rows, 1,303 distinct dates).
 before its date, which is 2008-12-31 (1.3917). Without December 2008 that rate would be missing.
 
 ### 4. What would change if the API offered only "latest rates" and no history?
-___
+- Invoices from 2009: there would be no rate for them at all, because today's answer says nothing
+  about 2009. We would need another historical source (e.g. the ECB's history file), or the
+  amounts would stay in USD with a note.
+- Raw files: every run records one day that can never be requested again. The raw folder is no
+  longer a copy we can rebuild, but a history only we have. Files would be named by the rate date
+  in the response, not by the run date, and never overwritten or deleted. A lost file is a day lost
+  for good, so backups become important.
+- Reruns: a run tomorrow cannot reproduce today. A rerun on the same day is still safe (same rate
+  date), and a weekend run returns Friday's rate, which naming by rate date handles. But a missed
+  day cannot be fetched later and stays a gap.
+- Operations: the script would have to run every business day on a schedule (the orchestrator in
+  P6), with an alert when a run is missing, because a missed run cannot be repaired later.
 
 ### 5. Which parts of your script are tested, which are not, and why?
-___
+Tested (40 tests, none goes to the network): the pure logic (months, month bounds, file names,
+arguments), the retry and wait decisions, validation on a real saved response and on bad responses,
+`fetch_month` with a fake session (429, Timeout, ChunkedEncodingError, giving up, an error that is
+not retried), writing (replace, no `.tmp` left, two runs give the same bytes, a failed month gives
+exit code 1, swapped months are rejected) and the load (only `*.json`, duplicates kept, same data on
+a second run, rollback, empty folder, one `loaded_at` per run).
+
+Not tested:
+- The real API: tests must be fast and repeatable, and the API is slow, rate-limited and can change.
+  The contract was checked by hand (curl) and by two full runs. If Frankfurter changed its format,
+  the tests would still pass; only `validate_response` would catch it at run time.
+- The real behaviour of `requests`: the fake session raises what I tell it to. That a broken
+  chunked response really raises `ChunkedEncodingError` was checked once by hand, not in tests.
+  The timeout is not tested, and the second run showed exactly that gap: a request hung for
+  7 minutes with a 30 s timeout.
+- Crash safety: `fsync` matters only on power loss or an OS crash, which a unit test cannot cause.
+  A crash between writing the temp file and the rename is not simulated (it could be, by making
+  `os.replace` raise in a test). It is argued in the docstring, not proven.
+- Real waiting: `sleep` is injected, so real waits were only seen in the log.
+- Log messages (e.g. the WARNING for an unusable Retry-After) are not checked.
+- The load of the real 61 files was checked by hand in checkpoint 2, not by a test.
+- A locked database (the DuckDB CLI open on the same file).
+
+Why: the unit tests cover the decisions that are mine (retries, validation, file handling, load
+rules). The parts that belong to other systems (API, network, disk) were checked with real runs or
+are only argued.
