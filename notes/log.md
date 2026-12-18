@@ -124,7 +124,7 @@
 - [x] P1 questions 10 to 12 in `sql/p1/`, with checks (window functions, `QUALIFY`)
 - [x] answers.md: WHERE vs QUALIFY; P1 pull request opened and merged
 - [x] Call the Frankfurter API by hand (P2 step 3)
-- [ ] Stretch P1: `LAG` (months with falling revenue), best-selling track per genre, `EXPLAIN ANALYZE` on Q5
+- [x] Stretch P1: `LAG` (months with falling revenue), best-selling track per genre, `EXPLAIN ANALYZE` on Q5
 - [ ] Catch-up: "Fundamentals of Data Engineering" chapter 1
 - [ ] Friday checkpoint (week 1 progress) and self-assessment check
 
@@ -140,6 +140,13 @@
   P1 "done when" list complete. Peer review with a colleague still to do when they are ready.
 - P2 started on branch `p2-rates-ingestion`. Step 3, API by hand:
   `https://api.frankfurter.dev/v2/rates?from=2009-01-01&to=2009-01-12&base=EUR&quotes=USD&providers=ECB`
+- P1 stretch on branch `p1-stretch`, merged with PR #2:
+  - `stretch_01_revenue_drop.sql`: 13 months with lower revenue than the month before
+    (13 drops + 46 without a drop = 59 comparisons, plus the first month).
+  - `stretch_02_top_track_per_genre.sql`: one track per 24 genres with sales (Opera has none).
+    Best-selling = units sold; ties broken by the earliest first sale, then TrackId;
+    `tracks_tied_at_top` shows how many tracks share the top (Rock: 90).
+  - `stretch_03_explain_q5.sql`: join order and the most expensive step of Q5.
 
 **Learned**
 - `ROW_NUMBER()` vs `RANK()` for ties: `ROW_NUMBER` gives exactly one row per group (the
@@ -166,6 +173,18 @@
   `stg_rates` removes them in P3 (1,327 rows, 1,303 dates).
   Checked: `from=2009-01-05` (a Monday with a rate) returns 6 rows starting on 2009-01-05,
   nothing earlier. The API adds the previous rate only when the start day has no rate.
+- `LAG(x) OVER (ORDER BY month)` returns the previous ROW, not the previous month; NULL for the
+  first row, and `x < NULL` is not true, so the first month drops out of the filter by itself.
+  Checks must count ties as "no drop" (`>=`), or the sum misses months.
+- A tie decision should make sense to the reader: `RANK()` gave 331 rows for 24 genres, which answers
+  nothing. One row per group plus a column that shows how many rows are tied is honest and usable.
+- `EXPLAIN ANALYZE`: read the plan bottom-up. The optimizer chooses the join order itself (for Q5 a
+  "bushy" plan: Track ⨝ InvoiceLine and Album ⨝ Artist, then both joined on AlbumId). The written
+  order does not decide how joins run. Timings on 1 MB of data are too coarse to compare operators.
+- `||` vs `CONCAT` (peer review comment on PR #1): with a NULL part, `'a' || NULL` is NULL, but in
+  DuckDB `CONCAT` skips NULLs. Q9: `||` gives NULL for Andrew Adams (no manager), `CONCAT` would
+  give ' ' (a space) and `manager IS NULL` would no longer find him. Snowflake's `CONCAT` returns
+  NULL like `||`, so `CONCAT` behaves differently on the two engines; `||` behaves the same.
 - Invoice 1 (2009-01-01, a holiday) needs the last rate on or before its date: 2008-12-31.
 - For P3 (`docs/design.md`): joining rates on the exact invoice date fails for weekend and
   holiday invoices (122 of 412 per the P3 expected results). A LEFT JOIN gives NULL euros,
