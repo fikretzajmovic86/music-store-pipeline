@@ -134,6 +134,7 @@
 - Q11 revenue per month with a running total: 60 months, last running total 2,328.60.
 - Q12 latest invoice per customer, with a subquery and with `QUALIFY`: 59 rows,
   from 2012-05-30 to 2013-12-22, both versions identical.
+- answers.md: P1 question 3 complete (WHERE vs HAVING vs QUALIFY). All four P1 answers written.
 
 **Learned**
 - `ROW_NUMBER()` vs `RANK()` for ties: `ROW_NUMBER` gives exactly one row per group (the
@@ -149,6 +150,8 @@
   `date_trunc('month', date)` keeps a date.
 - Comparing two results: `A EXCEPT B` and `B EXCEPT A` must both be empty. One direction alone
   misses extra rows in the other result. Also count the result rows, not only the source.
+- Evaluation order: FROM/JOIN → WHERE → GROUP BY → HAVING → window functions → QUALIFY → ORDER BY → LIMIT.
+  WHERE cannot see window results; QUALIFY (DuckDB, Snowflake) or an outer query can.
 
 **Got stuck on**
 

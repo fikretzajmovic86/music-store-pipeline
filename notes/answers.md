@@ -41,7 +41,27 @@ Example with Q2 (customers per country):
 `WHERE COUNT(*) >= 5` is an error, because the count does not exist yet when
 WHERE runs.
 
-**WHERE vs QUALIFY.** ___ (after window functions, Day 3)
+**WHERE vs QUALIFY**
+`WHERE` filters single rows before grouping and before window functions are
+computed. `QUALIFY` filters rows after window functions are computed, so it can
+use their results.
+
+The order in which a query is evaluated:
+FROM/JOIN → WHERE → GROUP BY → HAVING → window functions → QUALIFY → ORDER BY → LIMIT
+
+`WHERE ROW_NUMBER() OVER (...) = 1` does not work because when WHERE runs, the
+row numbers do not exist yet: ROW_NUMBER needs to see all rows of the partition,
+and WHERE is still deciding which rows those are. DuckDB rejects it with an
+error. `QUALIFY` runs after the window functions, so the row number is already
+there and can be filtered.
+
+Without QUALIFY (standard SQL), you compute the window function in a subquery
+or CTE and filter with `WHERE rn = 1` in the outer query, as in Q12 version A.
+QUALIFY is a shorter way to write the same thing, as in Q12 version B. It is
+supported by DuckDB and Snowflake, but not by every database.
+
+Summary: WHERE filters rows, HAVING filters groups, QUALIFY filters the results
+of window functions.
 
 ### 4. A track's artist is found through its album. When would that give the wrong artist?
 In Chinook an album has one `ArtistId`, and a track has no artist of its own.
