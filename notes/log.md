@@ -131,12 +131,20 @@
 **Done**
 - Q10 top customer per country: 24 rows (Austria: Astrid Gruber 42.62, Brazil: Luís Gonçalves 39.62).
   Revenue summed as `DECIMAL(10,2)`, tie decision in a comment (UK: three customers with 37.62).
+- Q11 revenue per month with a running total: 60 months, last running total 2,328.60.
 
 **Learned**
 - `ROW_NUMBER()` vs `RANK()` for ties: `ROW_NUMBER` gives exactly one row per group (the
   tie-breaker decides), `RANK` returns every tied row. Write the decision in a comment.
 - Money as DOUBLE can break ties: three UK customers with 37.62 each sum to 37.620000000000005,
   37.620000000000005 and 37.62. Rank or compare money as `DECIMAL(10,2)`.
+- Running total: `SUM(x) OVER (ORDER BY month)` over monthly sums (aggregate first, then the window).
+  No `PARTITION BY`, because the whole period is one group.
+- "Last" value: `arg_max(value, month)`, not `MAX(value)`. MAX is only the last value while the
+  series never goes down.
+- Missing months: `date_diff('month', first, last) + 1` must equal the number of month rows.
+- `strftime(date, '%Y-%m')` gives text (sorts correctly because of the zero padding);
+  `date_trunc('month', date)` keeps a date.
 
 **Got stuck on**
 
