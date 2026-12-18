@@ -122,7 +122,7 @@
 
 **Goals**
 - [x] P1 questions 10 to 12 in `sql/p1/`, with checks (window functions, `QUALIFY`)
-- [ ] answers.md: WHERE vs QUALIFY; P1 pull request opened and merged
+- [x] answers.md: WHERE vs QUALIFY; P1 pull request opened and merged
 - [ ] Call the Frankfurter API by hand (P2 step 3)
 - [ ] Stretch P1: `LAG` (months with falling revenue), best-selling track per genre, `EXPLAIN ANALYZE` on Q5
 - [ ] Catch-up: "Fundamentals of Data Engineering" chapter 1
@@ -135,6 +135,9 @@
 - Q12 latest invoice per customer, with a subquery and with `QUALIFY`: 59 rows,
   from 2012-05-30 to 2013-12-22, both versions identical.
 - answers.md: P1 question 3 complete (WHERE vs HAVING vs QUALIFY). All four P1 answers written.
+- `load_chinook.sql` tested from an empty database: same 9 row counts.
+- P1 pull request #1 reviewed (approve, three non-blocking nits) and merged into `main`.
+  P1 "done when" list complete. Peer review with a colleague still to do when they are ready.
 
 **Learned**
 - `ROW_NUMBER()` vs `RANK()` for ties: `ROW_NUMBER` gives exactly one row per group (the
