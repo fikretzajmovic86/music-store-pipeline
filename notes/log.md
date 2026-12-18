@@ -148,6 +148,8 @@
     `tracks_tied_at_top` shows how many tracks share the top (Rock: 90).
   - `stretch_03_explain_q5.sql`: join order and the most expensive step of Q5.
 - Catch-up: "Fundamentals of Data Engineering", chapter 1.
+- Catch-up checked with questions: Python tutorial chapters 5 and 7, pytest "Get Started",
+  requests quickstart, argparse, logging (read before; all answers correct).
 
 **Learned**
 - `ROW_NUMBER()` vs `RANK()` for ties: `ROW_NUMBER` gives exactly one row per group (the
@@ -198,6 +200,15 @@
   upstream. What I would do differently in an app: treat event names and fields as a data contract,
   send a unique event ID (dedup), UTC timestamps (device and server time), app version and
   platform on every event, never reuse a field for a new meaning, mark personal data.
+- Python for P2: a dict comprehension keeps the LAST value for a repeated key, silently.
+  `with open(...)` always closes the file. `json.dump` writes to a file, `json.dumps` returns a string.
+- requests: `params={...}` builds the query string; `response.status_code`,
+  `response.headers.get("Retry-After")` (case-insensitive), always set `timeout`;
+  handle 429 before `raise_for_status()`. Retry-After can also be an HTTP date, not only seconds.
+- pytest finds `test_*.py` files and `test_*` functions; `tmp_path` gives each test a new empty
+  folder, so tests never touch `data/raw/rates`.
+- `logging` instead of `print` for messages about what the script does: levels, timestamps,
+  and Airflow keeps the log of each task run.
 - Invoice 1 (2009-01-01, a holiday) needs the last rate on or before its date: 2008-12-31.
 - For P3 (`docs/design.md`): joining rates on the exact invoice date fails for weekend and
   holiday invoices (122 of 412 per the P3 expected results). A LEFT JOIN gives NULL euros,
