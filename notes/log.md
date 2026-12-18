@@ -117,3 +117,27 @@
   `EXPLAIN ANALYZE` on question 5.
 - Catch-up: "Fundamentals of Data Engineering" chapter 1 (Python chapter 4 done on Day 2).
 - answers.md: WHERE vs QUALIFY.
+
+## Day 3 (Fri 18 Dec 2026)
+
+**Goals**
+- [ ] P1 questions 10 to 12 in `sql/p1/`, with checks (window functions, `QUALIFY`)
+- [ ] answers.md: WHERE vs QUALIFY; P1 pull request opened and merged
+- [ ] Call the Frankfurter API by hand (P2 step 3)
+- [ ] Stretch P1: `LAG` (months with falling revenue), best-selling track per genre, `EXPLAIN ANALYZE` on Q5
+- [ ] Catch-up: "Fundamentals of Data Engineering" chapter 1
+- [ ] Friday checkpoint (week 1 progress) and self-assessment check
+
+**Done**
+- Q10 top customer per country: 24 rows (Austria: Astrid Gruber 42.62, Brazil: Luís Gonçalves 39.62).
+  Revenue summed as `DECIMAL(10,2)`, tie decision in a comment (UK: three customers with 37.62).
+
+**Learned**
+- `ROW_NUMBER()` vs `RANK()` for ties: `ROW_NUMBER` gives exactly one row per group (the
+  tie-breaker decides), `RANK` returns every tied row. Write the decision in a comment.
+- Money as DOUBLE can break ties: three UK customers with 37.62 each sum to 37.620000000000005,
+  37.620000000000005 and 37.62. Rank or compare money as `DECIMAL(10,2)`.
+
+**Got stuck on**
+
+**Tomorrow (Day 4, Mon 21 Dec)**

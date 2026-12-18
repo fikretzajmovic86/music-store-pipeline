@@ -98,6 +98,9 @@ erDiagram
 ## Observations
 - Money is stored as DOUBLE (Invoice.Total, InvoiceLine.UnitPrice, Track.UnitPrice).
   Floating point is not exact for money; revisit when casting to decimals in P3.
+  Example (Q10): the three UK customers each spent 37.62, but `SUM(Total)` as DOUBLE gives
+  37.620000000000005 for two of them and 37.62 for the third, so a ranking sees a winner
+  where there is a tie. Summing as `DECIMAL(10,2)` shows the real three-way tie.
 - Dates are TIMESTAMP, always with time 00:00:00.
 - `approx_unique` in `SUMMARIZE` is an estimate (InvoiceLineId shows 2,273 on 2,240 rows),
   so it cannot prove a primary key. Use `COUNT(*)` vs `COUNT(DISTINCT ...)`.
