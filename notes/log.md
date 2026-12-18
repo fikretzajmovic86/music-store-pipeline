@@ -125,7 +125,7 @@
 - [x] answers.md: WHERE vs QUALIFY; P1 pull request opened and merged
 - [x] Call the Frankfurter API by hand (P2 step 3)
 - [x] Stretch P1: `LAG` (months with falling revenue), best-selling track per genre, `EXPLAIN ANALYZE` on Q5
-- [ ] Catch-up: "Fundamentals of Data Engineering" chapter 1
+- [x] Catch-up: "Fundamentals of Data Engineering" chapter 1
 - [ ] Friday checkpoint (week 1 progress) and self-assessment check
 
 **Done**
@@ -147,6 +147,7 @@
     Best-selling = units sold; ties broken by the earliest first sale, then TrackId;
     `tracks_tied_at_top` shows how many tracks share the top (Rock: 90).
   - `stretch_03_explain_q5.sql`: join order and the most expensive step of Q5.
+- Catch-up: "Fundamentals of Data Engineering", chapter 1.
 
 **Learned**
 - `ROW_NUMBER()` vs `RANK()` for ties: `ROW_NUMBER` gives exactly one row per group (the
@@ -185,6 +186,18 @@
   DuckDB `CONCAT` skips NULLs. Q9: `||` gives NULL for Andrew Adams (no manager), `CONCAT` would
   give ' ' (a space) and `manager IS NULL` would no longer find him. Snowflake's `CONCAT` returns
   NULL like `||`, so `CONCAT` behaves differently on the two engines; `||` behaves the same.
+- FoDE ch. 1, lifecycle: generation (Chinook, ECB via Frankfurter), ingestion (`load_chinook.sql`,
+  `ingest_rates.py`), storage (`raw` schema, raw JSON files), transformation (P3 dbt), serving (marts).
+  Profiling belongs to understanding the source system before building on it.
+- Undercurrents: security, data management, DataOps, data architecture, orchestration, software
+  engineering. This week: checks in every query (data management), `READ_ONLY` source (security,
+  least privilege), branches, PRs and rerunnable scripts (software engineering). Orchestration
+  comes in P6, DataOps/CI in P7.
+- Upstream = teams and systems that produce data (app developers, source databases, APIs);
+  downstream = analysts, data scientists, ML engineers, business users. As a mobile engineer I was
+  upstream. What I would do differently in an app: treat event names and fields as a data contract,
+  send a unique event ID (dedup), UTC timestamps (device and server time), app version and
+  platform on every event, never reuse a field for a new meaning, mark personal data.
 - Invoice 1 (2009-01-01, a holiday) needs the last rate on or before its date: 2008-12-31.
 - For P3 (`docs/design.md`): joining rates on the exact invoice date fails for weekend and
   holiday invoices (122 of 412 per the P3 expected results). A LEFT JOIN gives NULL euros,
