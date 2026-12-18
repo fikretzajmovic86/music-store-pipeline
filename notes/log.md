@@ -1,0 +1,158 @@
+# Learning log
+
+## Day 1 (Wed 16 Dec 2026)
+
+**Done**
+- Self-check: SQL pass, Git pass, Python partly, command line partly. Filled in the "Start" column of the self-assessment (notes/self-assessment.md).
+- Set up the project: public repo `music-store-pipeline`, uv, DuckDB CLI 2.0.1, Python 3.12 virtual environment with duckdb 2.0.1, requests and pytest.
+- Created the folder layout, `requirements.txt` and `.gitignore`, and pushed the first commit to `main`.
+- Downloaded `Chinook_Sqlite.sqlite` (v1.4.5) into `data/` and created the branch `p1-music-store`.
+
+**Learned**
+- `PATH` decides which program runs when several versions are installed. `which -a` lists all of them in order. On my Mac, a mise shim comes before the new uv in `~/.local/bin` and the Homebrew uv.
+- `git config --show-origin` shows which config file a setting comes from. My work email comes from `~/.gitconfig-symphony` through `includeIf`.
+- The DuckDB CLI and the Python package must be the same version, because a database file written by a newer version cannot be opened by an older one.
+- `.gitignore` must exist before the first commit, so that `.venv/` and `data/` never reach the repository.
+
+**Got stuck on**
+- The warning that uv was "shadowed" by other commands in `PATH`. Solved by checking `which -a uv` and `uv --version`. I left mise and Homebrew unchanged because the client project may need them.
+- Finding the Chinook file: it is a release asset, not a file in the repository code.
+
+**Tomorrow (Day 2)**
+- P1 steps 2 and 3: write `scripts/load_chinook.sql`, load 9 tables into `raw`, check the row counts, profile the tables and draw `docs/source-model.md`.
+- Start questions 1 to 9.
+- Catch-up: SQLBolt lessons 1 to 12.
+
+## Day 2 (Thu 17 Dec 2026)
+
+**Goals**
+- [x] P1 step 2: `scripts/load_chinook.sql`, 9 tables in `raw`, script passes twice in a row
+- [x] P1 step 3: profiling and `docs/source-model.md`, row counts match expected results
+- [x] Questions 1 to 9 in `sql/p1/`, all match the expected results
+
+**Done**
+- Catch-up: SQLBolt lessons 1 to 12, DuckDB "SQLite Extension" and "Window Functions" pages,
+  Python tutorial chapter 4 (evening).
+- `scripts/load_chinook.sql`: attaches the SQLite file, creates schema `raw`, copies 9 tables.
+  Runs twice in a row without errors.
+- `docs/source-model.md`: grain, PK, FK, nulls and date ranges for 9 tables, Mermaid diagram.
+  All 9 row counts match the expected results. InvoiceLineId is unique (2,240 / 2,240).
+- Source attached `READ_ONLY`; `requirements.txt` pinned (duckdb, pytest, requests).
+- Questions 1 to 5 in `sql/p1/`, each with the question, the grain of the result, the query and a check.
+  All match the expected results: Q1 row counts, Q2 USA 13 / Canada 8 / Brazil 5 / France 5 / Germany 4,
+  Q3 2,328.60 / 412 / 5.65, Q4 revenue per year, Q5 Iron Maiden 138.60 at the top.
+- Q6 top genres (Rock 826.65 at the top), Q7 tracks never sold (1,519, same with NOT EXISTS and LEFT JOIN).
+- Q8 revenue per support agent (Jane Peacock 833.04, 21 customers), Q9 who reports to whom
+  (8 rows, Andrew Adams has no manager).
+- `notes/answers.md`: P1 questions 1, 2 and 4 answered, question 3 answered for WHERE vs HAVING
+  (QUALIFY on Day 3).
+
+**Learned**
+- Grain of `InvoiceLine`: one row is one track sold on one invoice (UnitPrice, Quantity).
+- Fan-out: joining Invoice to InvoiceLine changes the grain to one row per line, so each
+  invoice's `Total` is summed once per line. Check: `COUNT(*)` vs `COUNT(DISTINCT InvoiceId)` after the join.
+- `ATTACH` connects the source. `USE` changes the database that statements write to, so it is not used here.
+- A statement ends at `;`, not at a new line.
+- `'...'` is a string (a file path), `"..."` is an identifier (a table or column name).
+- A schema is a named group of tables in a database. The default is `main`.
+- Reading a `Parser Error`: `LINE 1` is the first line of the statement, not of the file. `^` points at the problem.
+- `CREATE OR REPLACE` instead of `IF NOT EXISTS`: raw must be an exact copy of the source,
+  and every run gives the same result (idempotent).
+- `SUMMARIZE` profiles a whole table at once, but `approx_unique` is an estimate.
+  A primary key is proven with `COUNT(*)` vs `COUNT(DISTINCT ...)`.
+- Self-reference: `Employee.ReportsTo` points to `Employee`, like `UIView.superview` is a `UIView`.
+- Composite key: in PlaylistTrack, only PlaylistId and TrackId together are unique.
+- Grain of a result: what one row of the query output represents (not the source table).
+- `UNION ALL` stacks results; a text literal like `'Album' AS table_name` adds a label column.
+  Column names come from the first `SELECT`.
+- `AS` after a table in `FROM` is a table alias, not a column. Columns come only from the `SELECT` list.
+- Subquery in `FROM`: a grouped query used as a table, e.g. to sum all groups as a check.
+- Scalar subquery: `(SELECT COUNT(*) FROM ...)` inside `SELECT` returns one value.
+- Check pattern: the sum over all groups (without `LIMIT`) must equal the known total.
+- After joins, `COUNT(*)` must still equal the starting grain (2,240 lines): more rows means
+  fan-out, fewer means the join dropped rows.
+- Group by the key (`ArtistId`), not only the name, because two artists can share a name.
+- Ties: add a second column to `ORDER BY` so the order is stable between runs.
+- Money as DOUBLE shows `2328.6` instead of `2328.60`; round sums, and round at the end.
+- "Never sold" needs rows without a match: `NOT EXISTS`, or `LEFT JOIN` + `WHERE right_pk IS NULL`.
+  An inner join drops exactly those rows.
+- `WHERE` runs after the join. `IS NULL` on the right table's PK keeps the unmatched rows;
+  any other filter on the right table (e.g. `> 1`, `= 5`) drops the NULL rows and turns the LEFT JOIN
+  into an inner join, because a comparison with NULL is never true.
+- `COUNT(*)` on InvoiceLine counts sales (2,240), `COUNT(DISTINCT TrackId)` counts tracks (1,984).
+- Two numbers with different grains in one row (revenue from invoices, count of customers):
+  aggregate each at its own grain in a CTE (`WITH ... AS`), then join the results. Nothing multiplies.
+- A check must test the output of the main query, not only the source table.
+- Self-join: the same table twice with two aliases (`e` employee, `m` manager). `LEFT JOIN` keeps
+  the employee without a manager.
+- `COUNT(*) FILTER (WHERE ...)` counts only the rows that match a condition.
+- `WHERE` filters rows before grouping, `HAVING` filters groups after grouping (can use aggregates).
+- Window functions: `PARTITION BY` splits rows into groups and the function restarts in each group;
+  `ORDER BY` inside `OVER` sets the numbering order, not the output order.
+- `ROW_NUMBER()` needs a unique `ORDER BY`: add the key as a tie-breaker (customer 2 has
+  invoices 1 and 196, both 1.98).
+- `GROUP BY` changes the grain (one row per group); a window function keeps it (every row stays)
+  and adds the group's value, so detail and total can sit in the same row.
+- Window functions run after `WHERE`, so `rn = 1` is filtered in an outer query, a CTE, or with `QUALIFY`.
+- Python: `else` on a loop runs only when the loop ends without `break`.
+- Python: a default value is evaluated once, when the function is defined. A mutable default
+  (`items=[]`) is shared between calls; use `items=None` and create the list inside.
+- Python: in `def f(a, /, b, *, c)`, `a` is positional-only, `c` is keyword-only, `b` is either.
+  Keyword-only options (e.g. `retries=3`) make calls readable.
+
+**Got stuck on**
+- The docs example uses `ATTACH ... ; USE sakila;`. Its goal is to read a SQLite file, mine is to
+  copy it into another database, so `USE` would have sent `CREATE` statements into the SQLite file.
+- `AS chinook` on its own line after `;` was a separate statement. The order is path, `AS name`, `(TYPE ...)`.
+- `<Album>` placeholders copied literally gave `syntax error at or near "<"`.
+- I first thought `Employee.ReportsTo` points to Artist. It points to Employee: the manager is an employee too.
+- `SHOW TABLES` showed nothing: it lists only the current schema (`main`). `SHOW ALL TABLES` shows `raw`.
+- In the DuckDB CLI a statement without `;` just waits for more input.
+- `code file.sql` opens a tab, but the file exists only after `Cmd+S` (white dot = unsaved).
+
+**Tomorrow (Day 3)**
+- Core: questions 10 to 12 with checks (window functions, `QUALIFY`), P1 pull request,
+  call the Frankfurter API by hand, Friday checkpoint and self-assessment.
+- Stretch P1: months with falling revenue (`LAG`), best-selling track per genre with a tie decision,
+  `EXPLAIN ANALYZE` on question 5.
+- Catch-up: "Fundamentals of Data Engineering" chapter 1 (Python chapter 4 done on Day 2).
+- answers.md: WHERE vs QUALIFY.
+
+## Day 3 (Fri 18 Dec 2026)
+
+**Goals**
+- [x] P1 questions 10 to 12 in `sql/p1/`, with checks (window functions, `QUALIFY`)
+- [ ] answers.md: WHERE vs QUALIFY; P1 pull request opened and merged
+- [ ] Call the Frankfurter API by hand (P2 step 3)
+- [ ] Stretch P1: `LAG` (months with falling revenue), best-selling track per genre, `EXPLAIN ANALYZE` on Q5
+- [ ] Catch-up: "Fundamentals of Data Engineering" chapter 1
+- [ ] Friday checkpoint (week 1 progress) and self-assessment check
+
+**Done**
+- Q10 top customer per country: 24 rows (Austria: Astrid Gruber 42.62, Brazil: Luís Gonçalves 39.62).
+  Revenue summed as `DECIMAL(10,2)`, tie decision in a comment (UK: three customers with 37.62).
+- Q11 revenue per month with a running total: 60 months, last running total 2,328.60.
+- Q12 latest invoice per customer, with a subquery and with `QUALIFY`: 59 rows,
+  from 2012-05-30 to 2013-12-22, both versions identical.
+- answers.md: P1 question 3 complete (WHERE vs HAVING vs QUALIFY). All four P1 answers written.
+
+**Learned**
+- `ROW_NUMBER()` vs `RANK()` for ties: `ROW_NUMBER` gives exactly one row per group (the
+  tie-breaker decides), `RANK` returns every tied row. Write the decision in a comment.
+- Money as DOUBLE can break ties: three UK customers with 37.62 each sum to 37.620000000000005,
+  37.620000000000005 and 37.62. Rank or compare money as `DECIMAL(10,2)`.
+- Running total: `SUM(x) OVER (ORDER BY month)` over monthly sums (aggregate first, then the window).
+  No `PARTITION BY`, because the whole period is one group.
+- "Last" value: `arg_max(value, month)`, not `MAX(value)`. MAX is only the last value while the
+  series never goes down.
+- Missing months: `date_diff('month', first, last) + 1` must equal the number of month rows.
+- `strftime(date, '%Y-%m')` gives text (sorts correctly because of the zero padding);
+  `date_trunc('month', date)` keeps a date.
+- Comparing two results: `A EXCEPT B` and `B EXCEPT A` must both be empty. One direction alone
+  misses extra rows in the other result. Also count the result rows, not only the source.
+- Evaluation order: FROM/JOIN → WHERE → GROUP BY → HAVING → window functions → QUALIFY → ORDER BY → LIMIT.
+  WHERE cannot see window results; QUALIFY (DuckDB, Snowflake) or an outer query can.
+
+**Got stuck on**
+
+**Tomorrow (Day 4, Mon 21 Dec)**
