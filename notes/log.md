@@ -148,8 +148,25 @@
     `tracks_tied_at_top` shows how many tracks share the top (Rock: 90).
   - `stretch_03_explain_q5.sql`: join order and the most expensive step of Q5.
 - Catch-up: "Fundamentals of Data Engineering", chapter 1.
+- P2 steps 4 to 7 (pulled forward from Monday): `scripts/ingest_rates.py` with retries, 429 /
+  Retry-After, response validation, atomic writes and logging.
+  Checkpoint 1 passed: 2008-12 to 2009-02 gives 3 files with 21, 22 and 21 records, twice in a row.
+  The first run hit two real `ReadTimeout`s (30 s each); the retry after 2 s succeeded both times.
+  After switching to bytes, a rerun of 2008-12 gave the same md5 as before: same content, new write.
+- P2 step 8: `tests/test_ingest_rates.py`, 32 tests, all pass, no test calls the real API
+  (fake session, injected `sleep`, `tmp_path`, saved response in `tests/fixtures/rates_2009-01.json`).
 - Catch-up checked with questions: Python tutorial chapters 5 and 7, pytest "Get Started",
   requests quickstart, argparse, logging (read before; all answers correct).
+
+**Decisions (P2)**
+- `Retry-After`: an integer means wait that many seconds. A date, anything unexpected, or a missing
+  header means wait the default 60 s and log a WARNING. Every wait is capped at 120 s.
+  (A date could be parsed with `email.utils.parsedate_to_datetime`, but that needs the current time,
+  and the API sends seconds.)
+- `ingest_rates.py` design: pure, testable functions (`parse_month`, `month_range`, `month_bounds`,
+  `month_file`, `retry_wait`, `should_retry`) separate from side effects (`fetch_month` with an
+  injectable `sleep`, `write_atomic`, `main` returning an exit code). The response text is written
+  unchanged.
 
 **Learned**
 - `ROW_NUMBER()` vs `RANK()` for ties: `ROW_NUMBER` gives exactly one row per group (the
@@ -209,6 +226,16 @@
   folder, so tests never touch `data/raw/rates`.
 - `logging` instead of `print` for messages about what the script does: levels, timestamps,
   and Airflow keeps the log of each task run.
+- `requests.exceptions.ChunkedEncodingError` (connection broke mid-body) is not a `Timeout` or
+  `ConnectionError`; catch it on its own. `requests.RequestException` is the parent of all requests errors.
+- Raw files store `response.content` (bytes as received, after gzip decompression), not
+  `response.text` (decoded with a guessed charset and encoded again).
+- `fsync` before `os.replace`: `write()` only reaches the OS page cache; the file system may store the
+  rename before the data, so after a power loss the new name could point to an empty file. Strict code
+  would also fsync the folder after the rename.
+- `os.replace` is atomic only within one file system, so the temp file goes in the same folder.
+  Across file systems the rename fails (`Errno 18 Invalid cross-device link`), and a copy+delete
+  (`shutil.move`) is not atomic.
 - Invoice 1 (2009-01-01, a holiday) needs the last rate on or before its date: 2008-12-31.
 - For P3 (`docs/design.md`): joining rates on the exact invoice date fails for weekend and
   holiday invoices (122 of 412 per the P3 expected results). A LEFT JOIN gives NULL euros,
