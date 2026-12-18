@@ -155,6 +155,14 @@
   After switching to bytes, a rerun of 2008-12 gave the same md5 as before: same content, new write.
 - P2 step 8: `tests/test_ingest_rates.py`, 32 tests, all pass, no test calls the real API
   (fake session, injected `sleep`, `tmp_path`, saved response in `tests/fixtures/rates_2009-01.json`).
+- P2 full run 2008-12 to 2013-12 and `scripts/load_rates.py` (full refresh of `raw.rates` in one
+  transaction, checks before COMMIT, `source_file` column, only `*.json`). 39 tests pass.
+  Checkpoint 2 passed: 61 files, 1,327 rows, 1,303 distinct dates, 2009-01-02 = 1.3866,
+  2013-12-20 = 1.3655, lowest 1.1942 on 2010-06-08, highest 1.5120 on 2009-12-03.
+  Second full run: `shasum -c` found all 61 files identical, load again 1,327 rows.
+  The runs met 429, 5xx (503, 520, 522) and read timeouts; every month succeeded after retries.
+- Stretch P2 (metadata column): `raw.rates` has `source_file` and `loaded_at`. Idempotency is claimed
+  for the data columns; tests compare `SELECT * EXCLUDE (loaded_at)`. 40 tests pass.
 - Catch-up checked with questions: Python tutorial chapters 5 and 7, pytest "Get Started",
   requests quickstart, argparse, logging (read before; all answers correct).
 
@@ -236,6 +244,11 @@
 - `os.replace` is atomic only within one file system, so the temp file goes in the same folder.
   Across file systems the rename fails (`Errno 18 Invalid cross-device link`), and a copy+delete
   (`shutil.move`) is not atomic.
+- `requests` `timeout=30` is not a total limit: it is for connecting and for each wait between bytes.
+  One request in the second run took 7 minutes before the ReadTimeout: a server that keeps sending a
+  little never triggers it. Known limitation; a total limit per task comes from the orchestrator (P6).
+- Load idempotency by full refresh: `CREATE OR REPLACE TABLE` from all files in one transaction;
+  a failed check rolls back and keeps the old table.
 - Invoice 1 (2009-01-01, a holiday) needs the last rate on or before its date: 2008-12-31.
 - For P3 (`docs/design.md`): joining rates on the exact invoice date fails for weekend and
   holiday invoices (122 of 412 per the P3 expected results). A LEFT JOIN gives NULL euros,
