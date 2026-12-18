@@ -122,10 +122,10 @@
 
 **Goals**
 - [x] P1 questions 10 to 12 in `sql/p1/`, with checks (window functions, `QUALIFY`)
-- [ ] answers.md: WHERE vs QUALIFY; P1 pull request opened and merged
-- [ ] Call the Frankfurter API by hand (P2 step 3)
-- [ ] Stretch P1: `LAG` (months with falling revenue), best-selling track per genre, `EXPLAIN ANALYZE` on Q5
-- [ ] Catch-up: "Fundamentals of Data Engineering" chapter 1
+- [x] answers.md: WHERE vs QUALIFY; P1 pull request opened and merged
+- [x] Call the Frankfurter API by hand (P2 step 3)
+- [x] Stretch P1: `LAG` (months with falling revenue), best-selling track per genre, `EXPLAIN ANALYZE` on Q5
+- [x] Catch-up: "Fundamentals of Data Engineering" chapter 1
 - [ ] Friday checkpoint (week 1 progress) and self-assessment check
 
 **Done**
@@ -135,6 +135,47 @@
 - Q12 latest invoice per customer, with a subquery and with `QUALIFY`: 59 rows,
   from 2012-05-30 to 2013-12-22, both versions identical.
 - answers.md: P1 question 3 complete (WHERE vs HAVING vs QUALIFY). All four P1 answers written.
+- `load_chinook.sql` tested from an empty database: same 9 row counts.
+- P1 pull request #1 reviewed (approve, three non-blocking nits) and merged into `main`.
+  P1 "done when" list complete. Peer review with a colleague still to do when they are ready.
+- P2 started on branch `p2-rates-ingestion`. Step 3, API by hand:
+  `https://api.frankfurter.dev/v2/rates?from=2009-01-01&to=2009-01-12&base=EUR&quotes=USD&providers=ECB`
+- P1 stretch on branch `p1-stretch`, merged with PR #2:
+  - `stretch_01_revenue_drop.sql`: 13 months with lower revenue than the month before
+    (13 drops + 46 without a drop = 59 comparisons, plus the first month).
+  - `stretch_02_top_track_per_genre.sql`: one track per 24 genres with sales (Opera has none).
+    Best-selling = units sold; ties broken by the earliest first sale, then TrackId;
+    `tracks_tied_at_top` shows how many tracks share the top (Rock: 90).
+  - `stretch_03_explain_q5.sql`: join order and the most expensive step of Q5.
+- Catch-up: "Fundamentals of Data Engineering", chapter 1.
+- P2 steps 4 to 7 (pulled forward from Monday): `scripts/ingest_rates.py` with retries, 429 /
+  Retry-After, response validation, atomic writes and logging.
+  Checkpoint 1 passed: 2008-12 to 2009-02 gives 3 files with 21, 22 and 21 records, twice in a row.
+  The first run hit two real `ReadTimeout`s (30 s each); the retry after 2 s succeeded both times.
+  After switching to bytes, a rerun of 2008-12 gave the same md5 as before: same content, new write.
+- P2 step 8: `tests/test_ingest_rates.py`, 32 tests, all pass, no test calls the real API
+  (fake session, injected `sleep`, `tmp_path`, saved response in `tests/fixtures/rates_2009-01.json`).
+- P2 full run 2008-12 to 2013-12 and `scripts/load_rates.py` (full refresh of `raw.rates` in one
+  transaction, checks before COMMIT, `source_file` column, only `*.json`). 39 tests pass.
+  Checkpoint 2 passed: 61 files, 1,327 rows, 1,303 distinct dates, 2009-01-02 = 1.3866,
+  2013-12-20 = 1.3655, lowest 1.1942 on 2010-06-08, highest 1.5120 on 2009-12-03.
+  Second full run: `shasum -c` found all 61 files identical, load again 1,327 rows.
+  The runs met 429, 5xx (503, 520, 522) and read timeouts; every month succeeded after retries.
+- Stretch P2 (metadata column): `raw.rates` has `source_file` and `loaded_at`. Idempotency is claimed
+  for the data columns; tests compare `SELECT * EXCLUDE (loaded_at)`. 40 tests pass.
+- answers.md: all five P2 questions answered.
+- Catch-up checked with questions: Python tutorial chapters 5 and 7, pytest "Get Started",
+  requests quickstart, argparse, logging (read before; all answers correct).
+
+**Decisions (P2)**
+- `Retry-After`: an integer means wait that many seconds. A date, anything unexpected, or a missing
+  header means wait the default 60 s and log a WARNING. Every wait is capped at 120 s.
+  (A date could be parsed with `email.utils.parsedate_to_datetime`, but that needs the current time,
+  and the API sends seconds.)
+- `ingest_rates.py` design: pure, testable functions (`parse_month`, `month_range`, `month_bounds`,
+  `month_file`, `retry_wait`, `should_retry`) separate from side effects (`fetch_month` with an
+  injectable `sleep`, `write_atomic`, `main` returning an exit code). The response text is written
+  unchanged.
 
 **Learned**
 - `ROW_NUMBER()` vs `RANK()` for ties: `ROW_NUMBER` gives exactly one row per group (the
@@ -152,6 +193,68 @@
   misses extra rows in the other result. Also count the result rows, not only the source.
 - Evaluation order: FROM/JOIN → WHERE → GROUP BY → HAVING → window functions → QUALIFY → ORDER BY → LIMIT.
   WHERE cannot see window results; QUALIFY (DuckDB, Snowflake) or an outer query can.
+- Frankfurter v2 returns a JSON list, one object per day: `date`, `base`, `quote`, `rate`.
+- The ECB publishes rates on business days only: no rate on weekends (3-4 and 10-11 Jan 2009)
+  or holidays (1 Jan).
+- If the start of the range has no rate, the API also returns the last rate before it
+  (2008-12-31, 1.3917, for a range from 2009-01-01). So a month file can hold the last day of the
+  previous month: January 2009 has 21 business days but 22 rows. Raw keeps these duplicates;
+  `stg_rates` removes them in P3 (1,327 rows, 1,303 dates).
+  Checked: `from=2009-01-05` (a Monday with a rate) returns 6 rows starting on 2009-01-05,
+  nothing earlier. The API adds the previous rate only when the start day has no rate.
+- `LAG(x) OVER (ORDER BY month)` returns the previous ROW, not the previous month; NULL for the
+  first row, and `x < NULL` is not true, so the first month drops out of the filter by itself.
+  Checks must count ties as "no drop" (`>=`), or the sum misses months.
+- A tie decision should make sense to the reader: `RANK()` gave 331 rows for 24 genres, which answers
+  nothing. One row per group plus a column that shows how many rows are tied is honest and usable.
+- `EXPLAIN ANALYZE`: read the plan bottom-up. The optimizer chooses the join order itself (for Q5 a
+  "bushy" plan: Track ⨝ InvoiceLine and Album ⨝ Artist, then both joined on AlbumId). The written
+  order does not decide how joins run. Timings on 1 MB of data are too coarse to compare operators.
+- `||` vs `CONCAT` (peer review comment on PR #1): with a NULL part, `'a' || NULL` is NULL, but in
+  DuckDB `CONCAT` skips NULLs. Q9: `||` gives NULL for Andrew Adams (no manager), `CONCAT` would
+  give ' ' (a space) and `manager IS NULL` would no longer find him. Snowflake's `CONCAT` returns
+  NULL like `||`, so `CONCAT` behaves differently on the two engines; `||` behaves the same.
+- FoDE ch. 1, lifecycle: generation (Chinook, ECB via Frankfurter), ingestion (`load_chinook.sql`,
+  `ingest_rates.py`), storage (`raw` schema, raw JSON files), transformation (P3 dbt), serving (marts).
+  Profiling belongs to understanding the source system before building on it.
+- Undercurrents: security, data management, DataOps, data architecture, orchestration, software
+  engineering. This week: checks in every query (data management), `READ_ONLY` source (security,
+  least privilege), branches, PRs and rerunnable scripts (software engineering). Orchestration
+  comes in P6, DataOps/CI in P7.
+- Upstream = teams and systems that produce data (app developers, source databases, APIs);
+  downstream = analysts, data scientists, ML engineers, business users. As a mobile engineer I was
+  upstream. What I would do differently in an app: treat event names and fields as a data contract,
+  send a unique event ID (dedup), UTC timestamps (device and server time), app version and
+  platform on every event, never reuse a field for a new meaning, mark personal data.
+- Python for P2: a dict comprehension keeps the LAST value for a repeated key, silently.
+  `with open(...)` always closes the file. `json.dump` writes to a file, `json.dumps` returns a string.
+- requests: `params={...}` builds the query string; `response.status_code`,
+  `response.headers.get("Retry-After")` (case-insensitive), always set `timeout`;
+  handle 429 before `raise_for_status()`. Retry-After can also be an HTTP date, not only seconds.
+- pytest finds `test_*.py` files and `test_*` functions; `tmp_path` gives each test a new empty
+  folder, so tests never touch `data/raw/rates`.
+- `logging` instead of `print` for messages about what the script does: levels, timestamps,
+  and Airflow keeps the log of each task run.
+- `requests.exceptions.ChunkedEncodingError` (connection broke mid-body) is not a `Timeout` or
+  `ConnectionError`; catch it on its own. `requests.RequestException` is the parent of all requests errors.
+- Raw files store `response.content` (bytes as received, after gzip decompression), not
+  `response.text` (decoded with a guessed charset and encoded again).
+- `fsync` before `os.replace`: `write()` only reaches the OS page cache; the file system may store the
+  rename before the data, so after a power loss the new name could point to an empty file. Strict code
+  would also fsync the folder after the rename.
+- `os.replace` is atomic only within one file system, so the temp file goes in the same folder.
+  Across file systems the rename fails (`Errno 18 Invalid cross-device link`), and a copy+delete
+  (`shutil.move`) is not atomic.
+- `requests` `timeout=30` is not a total limit: it is for connecting and for each wait between bytes.
+  One request in the second run took 7 minutes before the ReadTimeout: a server that keeps sending a
+  little never triggers it. Known limitation; a total limit per task comes from the orchestrator (P6).
+- Load idempotency by full refresh: `CREATE OR REPLACE TABLE` from all files in one transaction;
+  a failed check rolls back and keeps the old table.
+- Invoice 1 (2009-01-01, a holiday) needs the last rate on or before its date: 2008-12-31.
+- For P3 (`docs/design.md`): joining rates on the exact invoice date fails for weekend and
+  holiday invoices (122 of 412 per the P3 expected results). A LEFT JOIN gives NULL euros,
+  an INNER JOIN silently drops invoices. Rule: use the last published rate on or before the
+  invoice date (invoice 412, Sunday 2013-12-22, uses Friday 2013-12-20).
 
 **Got stuck on**
 
