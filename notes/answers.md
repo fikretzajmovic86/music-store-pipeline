@@ -81,3 +81,26 @@ InvoiceLine columns are NULL. `WHERE il.InvoiceLineId IS NULL` keeps exactly tho
 works. A filter such as `il.UnitPrice > 1` would drop the NULL rows, because a comparison with
 NULL is never true, and the LEFT JOIN would act like an inner join. InvoiceLineId is the primary
 key, so it is never NULL in a real row: NULL there can only mean "no match".
+
+## P2: Daily rates ingestion
+
+Early notes from step 3 (calling the API by hand). To be completed when P2 is done.
+
+### 1. What does idempotent mean, and how did you make this script idempotent?
+___
+
+### 2. Why does the raw layer keep the duplicate dates?
+When a month starts on a weekend or holiday, the API also returns the last rate before it, so
+that date is in two month files (2008-12-31 is in the December and the January file). This is
+not an error. The raw layer keeps the data exactly as it arrived; the duplicates are removed in
+one place later, in `stg_rates` (1,327 raw rows, 1,303 distinct dates).
+
+### 3. Invoices start on 1 January 2009. Why does the range start in December 2008?
+1 January 2009 is a holiday with no ECB rate. Invoice 1 needs the last published rate on or
+before its date, which is 2008-12-31 (1.3917). Without December 2008 that rate would be missing.
+
+### 4. What would change if the API offered only "latest rates" and no history?
+___
+
+### 5. Which parts of your script are tested, which are not, and why?
+___

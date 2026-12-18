@@ -123,7 +123,7 @@
 **Goals**
 - [x] P1 questions 10 to 12 in `sql/p1/`, with checks (window functions, `QUALIFY`)
 - [x] answers.md: WHERE vs QUALIFY; P1 pull request opened and merged
-- [ ] Call the Frankfurter API by hand (P2 step 3)
+- [x] Call the Frankfurter API by hand (P2 step 3)
 - [ ] Stretch P1: `LAG` (months with falling revenue), best-selling track per genre, `EXPLAIN ANALYZE` on Q5
 - [ ] Catch-up: "Fundamentals of Data Engineering" chapter 1
 - [ ] Friday checkpoint (week 1 progress) and self-assessment check
@@ -138,6 +138,8 @@
 - `load_chinook.sql` tested from an empty database: same 9 row counts.
 - P1 pull request #1 reviewed (approve, three non-blocking nits) and merged into `main`.
   P1 "done when" list complete. Peer review with a colleague still to do when they are ready.
+- P2 started on branch `p2-rates-ingestion`. Step 3, API by hand:
+  `https://api.frankfurter.dev/v2/rates?from=2009-01-01&to=2009-01-12&base=EUR&quotes=USD&providers=ECB`
 
 **Learned**
 - `ROW_NUMBER()` vs `RANK()` for ties: `ROW_NUMBER` gives exactly one row per group (the
@@ -155,6 +157,20 @@
   misses extra rows in the other result. Also count the result rows, not only the source.
 - Evaluation order: FROM/JOIN → WHERE → GROUP BY → HAVING → window functions → QUALIFY → ORDER BY → LIMIT.
   WHERE cannot see window results; QUALIFY (DuckDB, Snowflake) or an outer query can.
+- Frankfurter v2 returns a JSON list, one object per day: `date`, `base`, `quote`, `rate`.
+- The ECB publishes rates on business days only: no rate on weekends (3-4 and 10-11 Jan 2009)
+  or holidays (1 Jan).
+- If the start of the range has no rate, the API also returns the last rate before it
+  (2008-12-31, 1.3917, for a range from 2009-01-01). So a month file can hold the last day of the
+  previous month: January 2009 has 21 business days but 22 rows. Raw keeps these duplicates;
+  `stg_rates` removes them in P3 (1,327 rows, 1,303 dates).
+  Checked: `from=2009-01-05` (a Monday with a rate) returns 6 rows starting on 2009-01-05,
+  nothing earlier. The API adds the previous rate only when the start day has no rate.
+- Invoice 1 (2009-01-01, a holiday) needs the last rate on or before its date: 2008-12-31.
+- For P3 (`docs/design.md`): joining rates on the exact invoice date fails for weekend and
+  holiday invoices (122 of 412 per the P3 expected results). A LEFT JOIN gives NULL euros,
+  an INNER JOIN silently drops invoices. Rule: use the last published rate on or before the
+  invoice date (invoice 412, Sunday 2013-12-22, uses Friday 2013-12-20).
 
 **Got stuck on**
 
