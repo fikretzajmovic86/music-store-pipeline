@@ -121,7 +121,7 @@
 ## Day 3 (Fri 18 Dec 2026)
 
 **Goals**
-- [ ] P1 questions 10 to 12 in `sql/p1/`, with checks (window functions, `QUALIFY`)
+- [x] P1 questions 10 to 12 in `sql/p1/`, with checks (window functions, `QUALIFY`)
 - [ ] answers.md: WHERE vs QUALIFY; P1 pull request opened and merged
 - [ ] Call the Frankfurter API by hand (P2 step 3)
 - [ ] Stretch P1: `LAG` (months with falling revenue), best-selling track per genre, `EXPLAIN ANALYZE` on Q5
@@ -132,6 +132,8 @@
 - Q10 top customer per country: 24 rows (Austria: Astrid Gruber 42.62, Brazil: Luís Gonçalves 39.62).
   Revenue summed as `DECIMAL(10,2)`, tie decision in a comment (UK: three customers with 37.62).
 - Q11 revenue per month with a running total: 60 months, last running total 2,328.60.
+- Q12 latest invoice per customer, with a subquery and with `QUALIFY`: 59 rows,
+  from 2012-05-30 to 2013-12-22, both versions identical.
 
 **Learned**
 - `ROW_NUMBER()` vs `RANK()` for ties: `ROW_NUMBER` gives exactly one row per group (the
@@ -145,6 +147,8 @@
 - Missing months: `date_diff('month', first, last) + 1` must equal the number of month rows.
 - `strftime(date, '%Y-%m')` gives text (sorts correctly because of the zero padding);
   `date_trunc('month', date)` keeps a date.
+- Comparing two results: `A EXCEPT B` and `B EXCEPT A` must both be empty. One direction alone
+  misses extra rows in the other result. Also count the result rows, not only the source.
 
 **Got stuck on**
 
