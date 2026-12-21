@@ -1,0 +1,90 @@
+version: 2
+
+# Raw tables, loaded by Python scripts outside dbt:
+#   Chinook (9 tables) from data/Chinook_Sqlite.sqlite (P1 load script)
+#   rates from data/raw/rates/*.json (scripts/load_rates.py, P2)
+# dbt models read them only through source('raw', '<table>').
+
+sources:
+  - name: raw
+    schema: raw
+    description: "Untransformed copies of the source systems, loaded outside dbt."
+    tables:
+      - name: Artist
+        description: "One row per artist."
+        columns:
+          - name: ArtistId
+            data_tests: [unique, not_null]
+
+      - name: Album
+        description: "One row per album. Every album belongs to one artist."
+        columns:
+          - name: AlbumId
+            data_tests: [unique, not_null]
+
+      - name: Genre
+        description: "One row per music genre (25)."
+        columns:
+          - name: GenreId
+            data_tests: [unique, not_null]
+
+      - name: MediaType
+        description: "One row per media type, e.g. MPEG audio file (5)."
+        columns:
+          - name: MediaTypeId
+            data_tests: [unique, not_null]
+
+      - name: Track
+        description: "One row per track (song). Belongs to one album, genre and media type."
+        columns:
+          - name: TrackId
+            data_tests: [unique, not_null]
+
+      - name: Employee
+        description: "One row per employee (8). Support reps are linked to customers."
+        columns:
+          - name: EmployeeId
+            data_tests: [unique, not_null]
+
+      - name: Customer
+        description: "One row per customer (59), with the current address and country."
+        columns:
+          - name: CustomerId
+            data_tests: [unique, not_null]
+
+      - name: Invoice
+        description: "One row per invoice (412). Total in USD, BillingCountry as written on the invoice."
+        columns:
+          - name: InvoiceId
+            data_tests: [unique, not_null]
+
+      - name: InvoiceLine
+        description: "One row per invoice line (2,240): one track on one invoice, with unit price and quantity."
+        columns:
+          - name: InvoiceLineId
+            data_tests: [unique, not_null]
+
+      - name: rates
+        description: >
+          One row per record in a raw rate file: ECB EUR->USD reference rate
+          per working day, from Frankfurter. Grain (source_file, date): a date
+          can appear in two monthly files, so date is NOT unique here
+          (1,327 rows, 1,303 dates). stg_rates removes the duplicates.
+        columns:
+          - name: base
+            description: "Base currency. Must be EUR (GBP analysis, P2): a test, not a filter."
+            data_tests:
+              - accepted_values:
+                  arguments:
+                    values: ["EUR"]
+          - name: quote
+            description: "Quote currency. Must be USD: a second currency would change the grain."
+            data_tests:
+              - accepted_values:
+                  arguments:
+                    values: ["USD"]
+          - name: date
+            data_tests: [not_null]
+          - name: rate
+            description: "USD per 1 EUR."
+            data_tests: [not_null]
