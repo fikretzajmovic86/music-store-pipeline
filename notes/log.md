@@ -321,6 +321,10 @@
   written before looking at the target. The five marts and their grain match the target. Differences:
   `int_rates_daily` (one row per calendar day) instead of the plan's `int_invoice_rates` (one row per
   invoice); no EUR on `fct_invoice_line`; question 4 answered with `billing_country`.
+- Design decisions after review: `int_rates_daily` in standard SQL (candidates + `ROW_NUMBER()`,
+  subquery instead of `QUALIFY`), because `ASOF JOIN` syntax differs on Snowflake (P4). No currency
+  filter in `stg_rates`: `accepted_values` on the source `raw.rates` instead, before the dedup.
+- P3 part A step 2: dbt-core 1.12.8 and dbt-duckdb 1.11.1 installed and pinned; dbt Core quickstart done.
 
 **Learned**
 - Watermark = the newest point already loaded. Reading it from the data itself (file names) keeps one

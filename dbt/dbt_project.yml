@@ -1,0 +1,33 @@
+# dbt project for the music store star schema (P3).
+# Run every dbt command from this folder (dbt/): profiles.yml is here too,
+# and the DuckDB path in it is relative to this folder.
+
+name: music_store
+version: "1.0.0"
+config-version: 2
+
+profile: music_store        # must match the top-level key in profiles.yml
+
+model-paths: ["models"]
+analysis-paths: ["analyses"]
+test-paths: ["tests"]
+seed-paths: ["seeds"]
+macro-paths: ["macros"]
+snapshot-paths: ["snapshots"]
+
+target-path: "target"       # compiled SQL and run results (not in Git)
+clean-targets:              # what `dbt clean` deletes
+  - "target"
+  - "dbt_packages"
+
+flags:
+  send_anonymous_usage_stats: false   # no usage tracking sent to dbt Labs
+
+models:
+  music_store:
+    staging:
+      +materialized: view   # raw tables, cleaned: cheap, always current
+    intermediate:
+      +materialized: view
+    marts:
+      +materialized: table  # facts and dimensions: what reports query
