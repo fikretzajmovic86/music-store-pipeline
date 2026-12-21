@@ -317,6 +317,10 @@
 - All P2 stretch tasks done, merged with the `p2-stretch` pull request.
 - Catch-up: "Fundamentals of Data Engineering", chapter 2.
 - Peer review: a colleague reviewed PR #3 (P2) and approved it.
+- P3 started early (planned for Wed 23 Dec), branch `p3-star-schema`. Part A step 1: `docs/design.md`,
+  written before looking at the target. The five marts and their grain match the target. Differences:
+  `int_rates_daily` (one row per calendar day) instead of the plan's `int_invoice_rates` (one row per
+  invoice); no EUR on `fct_invoice_line`; question 4 answered with `billing_country`.
 
 **Learned**
 - Watermark = the newest point already loaded. Reading it from the data itself (file names) keeps one
@@ -342,6 +346,12 @@
   proves two tables are equal row for row.
 - DuckDB reads a Polars DataFrame through Arrow (`con.register`), so `pyarrow` is a dependency.
 - Shared logic (transaction and checks) lives in one function used by both loads, not in two copies.
+- Grain follows the questions: invoice questions need an invoice fact, track questions a line fact.
+- Rounding is a design decision: per invoice to cents, then sum (1,733.53 EUR expected). Converting
+  and rounding each line does not add up to the invoice.
+- SCD2 records history only from the first snapshot run (December 2026); it cannot rebuild 2009-2013.
+  Event-time data written at the moment of the sale (`Invoice.BillingCountry`) answers "at the time of
+  sale" better than a dimension version.
 
 **Got stuck on**
 
