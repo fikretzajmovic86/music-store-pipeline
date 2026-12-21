@@ -373,6 +373,14 @@
   `customer_key` = surrogate of (customer_id, dbt_valid_from), `valid_from`, `valid_to` (9999-12-31 for
   the current version), `is_current`. Build `PASS=115`. Checked: 59 rows, 59 current, 59 customers,
   every `valid_from` = the first snapshot run (21 Dec 2026). Customer 1 is Luís (with the accent).
+- P3 steps 21 and 22: `scripts/simulate_second_load.sql` (customer 1 to Porto, Portugal; customer 2 new
+  email; idempotent) and `scripts/check_second_load.sql`. All as expected: `dim_customer` 61 rows, 59
+  current, 59 customers; customer 1 = Brazil (closed) and Porto, Portugal (current); a third build with
+  no change still 61; `fct_invoice` joined to current customers 412 rows / 2,328.60; current country
+  Brazil 28 / 150.48, Portugal 21 / 116.86. The trap reproduced: join on customer_id alone gives 426 rows
+  / 2,405.84 (the 7 + 7 invoices of customers 1 and 2 counted twice; Brazil 35 / 190.10).
+  Tried on purpose: `load_chinook.sql` again after the simulation gives 63 rows (three versions for
+  customers 1 and 2): the snapshot cannot tell a reload from a real change.
 
 **Learned**
 - Watermark = the newest point already loaded. Reading it from the data itself (file names) keeps one
@@ -434,6 +442,10 @@
   `<target_schema>_<custom>` (`analytics_snapshots`).
 - SCD2 validity is a half-open interval: `valid_from <= x and x < valid_to`. With `BETWEEN` (both ends
   included) a moment equal to `valid_to` matches two versions and fans out.
+- A snapshot records every difference it sees: a reload of an old export looks like customers moving
+  back. History is only as true as the loads it watches.
+- After SCD2, join a fact to the current version (`is_current`) or to the version valid at the time;
+  a join on the natural key alone fans out by the number of versions.
 - `dbt show` adds its own LIMIT (default 5 rows), so a query with its own LIMIT fails; analyses are
   compiled by dbt (`ref()` works) but never built.
 - `dim_date` is generated, not derived from sales: a calendar from the invoices would have no row for a
