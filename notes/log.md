@@ -259,3 +259,49 @@
 **Got stuck on**
 
 **Tomorrow (Day 4, Mon 21 Dec)**
+- Stretch P2: watermark `--since-last` (design first), JSON to Parquet, second currency (GBP), Polars.
+- Catch-up: "Fundamentals of Data Engineering" chapter 2.
+
+## Day 4 (Mon 21 Dec 2026)
+
+**Goals**
+- [x] Stretch P2: `--since-last` watermark with gap filling, tests
+- [ ] Stretch P2: raw JSON to one Parquet file, compare sizes
+- [ ] Stretch P2: second quote currency (GBP) without changing the file layout; what breaks downstream?
+- [ ] Stretch P2: load step with Polars in lazy mode
+- [ ] Catch-up: "Fundamentals of Data Engineering" chapter 2
+- [ ] Peer review of PR #2 and #3 with a colleague, when they are ready
+
+**Decisions (P2 stretch: `--since-last`)**
+- The watermark is read from the file names in `data/raw/rates` (only exact `YYYY-MM.json`).
+  Raw files are the single source of truth: a file exists only if the month was fetched and
+  validated. A state file could drift from the files; the `raw.rates` table would tie ingest to load.
+- The watermark month itself is fetched again (the run starts AT the watermark, not after it).
+  Without `datetime.now()` the script cannot know whether that month was complete when fetched.
+  Deliberate deviation from the plan's "after it": one extra request, and a monthly run in P6
+  completes a partial month.
+- Arguments: `FIRST LAST` or `--since-last LAST`, mutually exclusive. LAST stays required; in P6
+  the orchestrator passes it from the run's logical date.
+- No raw files: error, exit 2 ("no raw files, run the first load with FIRST LAST").
+  Watermark = LAST: fetch that month, exit 0. Watermark after LAST: nothing to do, WARNING, exit 0.
+- Gaps: months missing between the oldest and the newest file are fetched in the same run, with a
+  WARNING each, so the next regular run repairs an earlier failed month.
+
+**Done**
+- `--since-last LAST` in `ingest_rates.py` (decision 10a to 10g in the docstring), 54 tests pass.
+  Real runs: with all 61 files it fetched only 2013-12 (exit 0). With 2011-06 moved away it logged a
+  WARNING for the gap, fetched 2011-06 and 2013-12 (exit 0); the new 2011-06 file is byte-identical
+  to the old one (`cmp`), and `shasum -c` against Friday's checksums found no difference.
+
+**Learned**
+- Watermark = the newest point already loaded. Reading it from the data itself (file names) keeps one
+  source of truth; a separate state file can drift.
+- Refetching the watermark month makes a run safe for a month that was still running when fetched.
+- Gap filling makes a pipeline self-healing: the next regular run repairs a failed month.
+- argparse: optional positionals (`nargs="?"`) plus a manual rule with `parser.error()` (exit 2) for
+  "either FIRST LAST or --since-last LAST".
+- `caplog` in pytest checks log messages.
+
+**Got stuck on**
+
+**Tomorrow (Day 5, Tue 22 Dec)**

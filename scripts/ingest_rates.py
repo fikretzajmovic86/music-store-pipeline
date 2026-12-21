@@ -4,6 +4,7 @@ Ingest ECB EUR->USD reference rates from the Frankfurter API, one file per month
 Usage:
     python scripts/ingest_rates.py 2008-12 2013-12
     python scripts/ingest_rates.py 2008-12 2009-02 --raw-dir /some/other/folder
+    python scripts/ingest_rates.py --since-last 2013-12
 
 Each month is one request. The response body is written UNCHANGED, byte for
 byte, to <raw-dir>/YYYY-MM.json. Running the script twice gives the same files.
@@ -13,11 +14,14 @@ Pure functions (no network, no clock; tested without the API):
   month_range(first, last) -> list    first day of every month, both ends included
   month_bounds(month) -> (date, date) first and last day of the month (API from/to)
   month_file(raw_dir, month) -> Path  raw_dir / "YYYY-MM.json"
+  existing_months(names) -> list     months that have a raw file, from file names
+  months_to_fetch(existing, last) -> (months, gaps)   plan for --since-last
   retry_wait(status, retry_after, attempt) -> float   seconds to wait before a retry
   should_retry(status, attempt) -> bool
   validate_response(body) -> int      number of records; raises ValueError if bad
 
 Functions with side effects:
+  months_in_dir(raw_dir) -> list              existing_months() of a real folder
   fetch_month(session, month, sleep) -> bytes GET with retries, returns response.content
   write_atomic(path, body)                    temp file, fsync, then rename
   main(argv) -> int                           exit code: 0 ok, 1 at least one month failed
@@ -67,6 +71,38 @@ Decisions:
      Note: response.content is the body after HTTP decompression (gzip), i.e.
      the JSON document itself, not the compressed bytes on the wire.
      json.loads accepts bytes, so validation reads the same bytes we write.
+ 10. Watermark (--since-last LAST):
+     a. The watermark is the newest month that has a raw file, read from the
+        file names in raw-dir. Only names that are exactly YYYY-MM.json count;
+        *.tmp and anything else is ignored. The raw files are the single source
+        of truth: thanks to validation and the atomic write, a file exists only
+        for a month that was fetched successfully. No state file (a second
+        source of truth that can drift), no dependency on raw.rates (that would
+        tie ingest to load and to a database that may be locked).
+     b. The watermark month itself is fetched again: the run starts AT the
+        watermark, not after it. Without datetime.now() the script cannot know
+        whether that month was complete when it was fetched (a monthly run in
+        P6 fetches the current month while it is still running). One extra
+        request per run; for history the file comes out byte-identical.
+     c. Arguments: either FIRST LAST, or --since-last LAST. LAST stays required
+        (rule 8: the caller, e.g. the orchestrator in P6, decides what "now"
+        is). Mixing them is a usage error: exit code 2, like argparse's own.
+     d. No raw files: usage error, exit 2. The script does not know where the
+        history starts, and guessing would hide a wrong start. The first load
+        is done with FIRST LAST.
+     e. Watermark == LAST: normal, that one month is fetched again (b).
+        Watermark after LAST: nothing to do, WARNING and exit 0. Not an error:
+        an orchestrator may rerun an old run. Reloading older months on
+        purpose is done with FIRST LAST.
+     f. Gaps: every month between the oldest and the newest file that has no
+        file (e.g. it failed in the previous run) is fetched too, with a
+        WARNING. Months before the oldest file are not gaps (the start is not
+        known). Nothing after LAST is fetched. The list (gaps plus watermark..
+        LAST) is sorted and has no duplicates, so "ingesting N month(s)" is true.
+     g. A month that fails every time stays a gap: every run retries it, logs a
+        WARNING and returns exit code 1. That is expected: the problem stays
+        visible instead of disappearing quietly.
+     load_rates.py does not change: it is a full refresh from all files.
 """
 
 from __future__ import annotations
@@ -75,6 +111,7 @@ import argparse
 import json
 import logging
 import os
+import re
 import sys
 import time
 from datetime import date, datetime, timedelta
@@ -131,6 +168,39 @@ def month_file(raw_dir: Path, month: date) -> Path:
     return raw_dir / f"{month:%Y-%m}.json"
 
 
+RAW_NAME = re.compile(r"(\d{4}-\d{2})\.json")
+
+
+def existing_months(names) -> list[date]:
+    """Months that have a raw file, sorted. Only exact 'YYYY-MM.json' names count."""
+    months = set()
+    for name in names:
+        match = RAW_NAME.fullmatch(name)
+        if match is None:
+            continue                      # *.json.tmp, notes.txt, ...
+        try:
+            months.add(parse_month(match.group(1)))
+        except ValueError:
+            continue                      # e.g. 2009-13.json
+    return sorted(months)
+
+
+def months_to_fetch(existing: list[date], last: date) -> tuple[list[date], list[date]]:
+    """Plan for --since-last (decision 10). Returns (months to fetch, gaps).
+
+    existing must not be empty. Months to fetch = gaps + watermark..last,
+    sorted, without duplicates, nothing after last.
+    """
+    if not existing:
+        raise ValueError("no raw files, nothing to take a watermark from")
+    have = set(existing)
+    watermark = max(existing)
+    gaps = [m for m in month_range(min(existing), watermark)
+            if m not in have and m <= last]
+    ahead = month_range(watermark, last) if watermark <= last else []
+    return sorted(set(gaps) | set(ahead)), gaps
+
+
 def should_retry(status: int | None, attempt: int) -> bool:
     """status None means a network error. attempt counts from 1."""
     if attempt >= MAX_ATTEMPTS:
@@ -169,6 +239,13 @@ def validate_response(body: bytes | str) -> int:
 
 
 # ---------- side effects ----------
+
+def months_in_dir(raw_dir: Path) -> list[date]:
+    """existing_months() of a real folder; a missing folder has no months."""
+    if not raw_dir.is_dir():
+        return []
+    return existing_months(p.name for p in raw_dir.iterdir())
+
 
 def fetch_month(session: requests.Session, month: date, sleep=time.sleep) -> bytes:
     """One month from the API, with retries. Returns the body bytes unchanged."""
@@ -219,20 +296,48 @@ def write_atomic(path: Path, body: bytes) -> None:
 
 def main(argv: list[str] | None = None, session: requests.Session | None = None,
          sleep=time.sleep) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[1])
-    parser.add_argument("first_month", type=parse_month, help="YYYY-MM, e.g. 2008-12")
-    parser.add_argument("last_month", type=parse_month, help="YYYY-MM, e.g. 2013-12")
+    parser = argparse.ArgumentParser(
+        description=__doc__.splitlines()[1],
+        usage="%(prog)s FIRST LAST | --since-last LAST  [--raw-dir DIR]")
+    parser.add_argument("first_month", type=parse_month, nargs="?",
+                        help="YYYY-MM, e.g. 2008-12")
+    parser.add_argument("last_month", type=parse_month, nargs="?",
+                        help="YYYY-MM, e.g. 2013-12")
+    parser.add_argument("--since-last", type=parse_month, metavar="LAST",
+                        help="start at the newest raw file (watermark) and fill gaps")
     parser.add_argument("--raw-dir", type=Path, default=DEFAULT_RAW_DIR,
                         help=f"output folder (default: {DEFAULT_RAW_DIR})")
     args = parser.parse_args(argv)
-    if args.first_month > args.last_month:
-        parser.error(f"first month {args.first_month:%Y-%m} is after "
-                     f"last month {args.last_month:%Y-%m}")
 
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+    if args.since_last is not None:
+        if args.first_month is not None:
+            parser.error("use either FIRST LAST or --since-last LAST, not both")
+        existing = months_in_dir(args.raw_dir)
+        if not existing:
+            parser.error(f"no raw files in {args.raw_dir}; "
+                         "do the first load with FIRST LAST")
+        months, gaps = months_to_fetch(existing, args.since_last)
+        log.info("watermark %s (%d raw file(s)), last month %s",
+                 f"{max(existing):%Y-%m}", len(existing), f"{args.since_last:%Y-%m}")
+        for gap in gaps:
+            log.warning("%s: no raw file below the watermark, fetching it again",
+                        f"{gap:%Y-%m}")
+        if not months:
+            log.warning("watermark %s is after last month %s: nothing to do",
+                        f"{max(existing):%Y-%m}", f"{args.since_last:%Y-%m}")
+            return 0
+    else:
+        if args.first_month is None or args.last_month is None:
+            parser.error("give FIRST LAST, or --since-last LAST")
+        if args.first_month > args.last_month:
+            parser.error(f"first month {args.first_month:%Y-%m} is after "
+                         f"last month {args.last_month:%Y-%m}")
+        months = month_range(args.first_month, args.last_month)
+
     session = session or requests.Session()
-    months = month_range(args.first_month, args.last_month)
     log.info("ingesting %d month(s) into %s", len(months), args.raw_dir)
 
     failed = []
