@@ -1,0 +1,24 @@
+version: 2
+
+models:
+  - name: int_rates_daily
+    description: >
+      One row per calendar day (from dim_date) with the last ECB EUR->USD rate
+      published on or before that day. rate_date is the date of the rate used.
+    data_tests:
+      # The inner join drops a day that has no earlier rate at all; this catches it.
+      - dbt_utils.equal_rowcount:
+          arguments:
+            compare_model: ref('dim_date')
+      # The rule itself: never a rate from the future.
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "rate_date <= date_day"
+    columns:
+      - name: date_day
+        data_tests: [unique, not_null]
+      - name: rate_date
+        data_tests: [not_null]
+      - name: usd_per_eur
+        description: "USD per 1 EUR, DECIMAL(10,4). EUR amount = USD amount / usd_per_eur."
+        data_tests: [not_null]

@@ -336,6 +336,13 @@
 - `dim_track`: 3,503 rows, LEFT JOINs to album, artist, genre and media type; `unique` + `equal_rowcount`
   prove no track is added or lost, `not_null` on the four attributes. Natural key `track_id` (type 1),
   `design.md` updated to match.
+- `int_rates_daily`: 1,826 days, candidates + `ROW_NUMBER()` (standard SQL). 2009-01-01 gets 2008-12-31
+  (1.3917), 2013-12-22 gets 2013-12-20 (1.3655). The oldest rate used is 4 days old, on every Easter
+  Monday (no rate on Good Friday and Easter Monday). Tests: `equal_rowcount` vs `dim_date`,
+  `rate_date <= date_day`, control values, rate at most 4 days old. `dim_date` count test now compares
+  with the calendar's own span instead of a fixed 1,826.
+  Preview against stg_invoices: 122 invoices with rate_date <> invoice date, 1,733.53 EUR when rounded
+  per invoice (both as expected).
 
 **Learned**
 - Watermark = the newest point already loaded. Reading it from the data itself (file names) keeps one
@@ -377,6 +384,10 @@
 - `dbt build` = run models and their tests in dependency order.
 - A flattened dimension: LEFT JOIN so a row never disappears silently, `not_null` so a missing attribute
   is loud, `unique` + `equal_rowcount` against the base model so the row count is proven.
+- An assumption can be a test instead of a filter: "a rate is at most 4 days old" fails loudly when a
+  raw month is missing, instead of silently dropping days.
+- DuckDB: DECIMAL / DECIMAL gives a DOUBLE. `SUM(ROUND(usd / rate, 2))` came out as 1733.5300000000004;
+  cast the result back to DECIMAL.
 - `dim_date` is generated, not derived from sales: a calendar from the invoices would have no row for a
   day without sales. `date_spine` takes an exclusive end date.
 - Weekday functions differ between warehouses (Sunday = 0 or 1, Snowflake's WEEK_START), so the ISO
