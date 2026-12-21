@@ -83,10 +83,31 @@ def test_validate_response_on_saved_response():
 
 
 @pytest.mark.parametrize("bad", [b"not json", b'{"date": "2009-01-02"}', b"[]",
-                                 b'[{"date": "x"}]', b"\xff\xfe\xfa"])
+                                 b'[{"date": "x"}]', b"\xff\xfe\xfa",
+                                 b'[{"date": "2009-01-02", "rate": 1.3866}]'])  # no base/quote
 def test_validate_response_rejects_bad_bodies(bad):
     with pytest.raises(ValueError):
         ir.validate_response(bad)
+
+
+def test_validate_response_rejects_another_currency():
+    """GBP analysis: one GBP record among USD records must fail the whole month."""
+    data = json.loads(FIXTURE.read_bytes())
+    data.append({"date": data[0]["date"], "base": "EUR", "quote": "GBP", "rate": 0.9525})
+    with pytest.raises(ValueError, match="EUR->GBP, expected EUR->USD"):
+        ir.validate_response(json.dumps(data).encode())
+
+
+def test_main_keeps_old_file_when_response_has_another_currency(tmp_path):
+    good = FIXTURE.read_bytes()
+    (tmp_path / "2009-01.json").write_bytes(good)
+    data = json.loads(good)
+    data.append({"date": data[0]["date"], "base": "EUR", "quote": "GBP", "rate": 0.9525})
+    session = FakeSession([FakeResponse(200, json.dumps(data).encode())])
+    rc = ir.main(["2009-01", "2009-01", "--raw-dir", str(tmp_path)],
+                 session=session, sleep=lambda s: None)
+    assert rc == 1
+    assert (tmp_path / "2009-01.json").read_bytes() == good
 
 
 # ---------- fetch with a fake session (no network, no real waiting) ----------

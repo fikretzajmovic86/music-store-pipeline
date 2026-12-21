@@ -45,7 +45,8 @@ Decisions:
      - Every wait is capped at MAX_WAIT_S.
      - Other 4xx (400, 404...) are not retried: the request itself is wrong.
   3. A 200 response is checked before writing: it must be valid JSON, a list,
-     every item must have "date" and "rate", and it must not be empty. Every
+     every item must have "date" and "rate", and it must not be empty.
+     Every item must also have the base and quote we asked for (decision 11). Every
      month has ECB working days, so 0 records means something is wrong: the
      month fails. Only after the check is the ORIGINAL body written.
   4. One failed month does not stop the run. The script goes on with the next
@@ -103,6 +104,15 @@ Decisions:
         WARNING and returns exit code 1. That is expected: the problem stays
         visible instead of disappearing quietly.
      load_rates.py does not change: it is a full refresh from all files.
+ 11. validate_response checks that every record has base == BASE and
+     quote == QUOTE, i.e. the currencies we asked for. Reason (P2 stretch, GBP
+     analysis): a response with another currency, e.g. after quotes=USD,GBP,
+     has the same file name and the same fields, so the old checks let it
+     through. load_rates.py would fail later on its "only EUR -> USD" check,
+     but by then the raw file is already overwritten. Downstream, a second
+     quote per date makes a dedup by date pick a random currency (silently
+     wrong amounts) or makes the join on date fan out (doubled revenue).
+     Now such a month fails loudly at ingest, and its old raw file stays.
 """
 
 from __future__ import annotations
@@ -235,6 +245,9 @@ def validate_response(body: bytes | str) -> int:
     for i, item in enumerate(data):
         if not isinstance(item, dict) or "date" not in item or "rate" not in item:
             raise ValueError(f"record {i} has no 'date' or 'rate': {item!r}")
+        if item.get("base") != BASE or item.get("quote") != QUOTE:
+            raise ValueError(f"record {i} is {item.get('base')}->{item.get('quote')}, "
+                             f"expected {BASE}->{QUOTE}: {item!r}")
     return len(data)
 
 

@@ -267,7 +267,7 @@
 **Goals**
 - [x] Stretch P2: `--since-last` watermark with gap filling, tests
 - [x] Stretch P2: raw JSON to one Parquet file, compare sizes
-- [ ] Stretch P2: second quote currency (GBP) without changing the file layout; what breaks downstream?
+- [x] Stretch P2: second quote currency (GBP) without changing the file layout; what breaks downstream?
 - [ ] Stretch P2: load step with Polars in lazy mode
 - [ ] Catch-up: "Fundamentals of Data Engineering" chapter 2
 - [ ] Peer review of PR #2 and #3 with a colleague, when they are ready
@@ -294,6 +294,11 @@
   to the old one (`cmp`), and `shasum -c` against Friday's checksums found no difference.
 - `scripts/rates_to_parquet.sql`: 61 JSON files (83,464 bytes) to `data/rates.parquet` (13,713 bytes),
   1,327 rows, 1,303 dates, 61 source files. Answers in `answers.md` (P2 stretch).
+- GBP analysis in `answers.md` (P2 stretch): what changes in ingest, which checks fail, the new grain,
+  and what breaks silently in P3.
+- From the GBP analysis: `validate_response` now checks base == EUR and quote == USD for every record
+  (decision 11). A month with another currency fails at ingest and its old raw file stays.
+  57 tests pass; a real `--since-last 2013-12` run still passes.
 
 **Learned**
 - Watermark = the newest point already loaded. Reading it from the data itself (file names) keeps one
@@ -307,6 +312,11 @@
   one repeated value into a few bytes (`base`: 53 bytes for 1,327 rows). `parquet_metadata()` shows
   size and encoding per column.
 - `du` counts disk blocks (4 KB minimum per file on macOS), not file content; use `wc -c` for bytes.
+- A change in the source can break things loudly (a failing check) or silently (a plausible wrong
+  number). The silent cases are the dangerous ones: dedup by date alone could keep a GBP rate and
+  convert invoices with 0.85 instead of 1.39. A test on what a column may contain
+  (`accepted_values`) catches what a `unique` test cannot.
+- An ingest should check that it got what it asked for (base and quote), not only that the shape is right.
 
 **Got stuck on**
 

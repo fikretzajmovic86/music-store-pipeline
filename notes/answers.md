@@ -190,3 +190,26 @@ and min/max statistics skip parts that cannot pass a filter. A row format is fas
 records: inserting one invoice, reading all fields of one customer by id, changing one row (OLTP,
 an application database), and appending records one by one.
 
+### Second quote currency (GBP) without changing the file layout: what breaks downstream?
+1. **Ingest.** Only the request changes: `quotes=USD` becomes `quotes=USD,GBP`. The file name stays
+   `YYYY-MM.json`, but a file now holds one record per (date, currency): about 42 to 46 per month,
+   about 2,654 in total. Silent trap: the file name does not say which currencies are inside.
+   `--since-last` fetches only from the watermark, so the old files would keep only USD and the
+   folder would mix two kinds of files. A full run with FIRST LAST is needed, and nothing checks it.
+2. **Checks.** `validate_response` would not fail: it only checks for a non-empty list whose records
+   have `date` and `rate`, so a GBP record passes. That is a finding in itself: the ingest does not
+   check that it got what it asked for. The load fails on "only EUR -> USD": rollback, the old table
+   stays, exit code 1. Loud and safe, as it should be.
+3. **Numbers and grain.** About 2,654 rows, still 1,303 dates; 2009-01-02 returns 2 rows. The lowest
+   rate becomes a GBP rate (EUR/GBP was about 0.78 to 0.98), so the 1.1942 check fails. The highest
+   stays 1.5120 only by chance. The grain changes from (source_file, date) to
+   (source_file, date, quote).
+4. **Downstream (P3).**
+   - If `stg_rates` removes duplicates by date only, it keeps an arbitrary row: sometimes USD,
+     sometimes GBP. Some invoices would be converted with about 0.85 instead of about 1.39, with no
+     error and no failing test, and the numbers would look plausible. The most dangerous case.
+   - If the duplicates stay, joining `fct_invoice` to the rate by date doubles every invoice: the
+     fan-out from P1 (20,848.62 instead of 2,328.60), revenue doubled.
+   - A `unique` test on `date` catches the second case, not the first. The first is caught only by a
+     `quote = 'USD'` filter in staging or a test on the currency (`accepted_values`).
+
