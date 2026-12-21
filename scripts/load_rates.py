@@ -95,19 +95,21 @@ CHECKS = {
 }
 
 
-def load(con: duckdb.DuckDBPyConnection, raw_dir: Path) -> tuple[int, int]:
-    """Replace raw.rates from raw_dir/*.json. Returns (rows, distinct dates)."""
-    files = json_files(raw_dir)
-    if not files:
-        raise ValueError(f"no *.json files in {raw_dir}")
-
+def replace_and_check(con: duckdb.DuckDBPyConnection, create_sql: str,
+                      params: dict, n_files: int) -> tuple[int, int]:
+    """Run create_sql (CREATE OR REPLACE TABLE raw.rates ...) and CHECKS in one
+    transaction; ROLLBACK keeps the old table if anything fails.
+    Shared by load_rates.py and load_rates_polars.py, so both loads have the
+    same transaction and the same checks (one copy of the logic, not two).
+    Returns (rows, distinct dates).
+    """
     con.execute("BEGIN TRANSACTION")
     try:
         con.execute("CREATE SCHEMA IF NOT EXISTS raw")
-        con.execute(LOAD_SQL, {"files": [str(f) for f in files], "columns": COLUMNS})
+        con.execute(create_sql, params)
         for name, sql in CHECKS.items():
-            params = {"n_files": len(files)} if "$n_files" in sql else {}
-            ok = con.execute(sql, params).fetchone()[0]
+            check_params = {"n_files": n_files} if "$n_files" in sql else {}
+            ok = con.execute(sql, check_params).fetchone()[0]
             if not ok:
                 raise ValueError(f"check failed: {name}")
         rows, dates = con.execute(
@@ -116,6 +118,16 @@ def load(con: duckdb.DuckDBPyConnection, raw_dir: Path) -> tuple[int, int]:
     except Exception:
         con.execute("ROLLBACK")
         raise
+    return rows, dates
+
+
+def load(con: duckdb.DuckDBPyConnection, raw_dir: Path) -> tuple[int, int]:
+    """Replace raw.rates from raw_dir/*.json. Returns (rows, distinct dates)."""
+    files = json_files(raw_dir)
+    if not files:
+        raise ValueError(f"no *.json files in {raw_dir}")
+    rows, dates = replace_and_check(
+        con, LOAD_SQL, {"files": [str(f) for f in files], "columns": COLUMNS}, len(files))
     log.info("raw.rates: %d rows, %d distinct dates, from %d file(s)",
              rows, dates, len(files))
     return rows, dates

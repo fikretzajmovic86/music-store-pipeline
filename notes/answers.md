@@ -163,3 +163,53 @@ Not tested:
 Why: the unit tests cover the decisions that are mine (retries, validation, file handling, load
 rules). The parts that belong to other systems (API, network, disk) were checked with real runs or
 are only argued.
+
+## P2 stretch
+
+### Raw JSON to one Parquet file (`scripts/rates_to_parquet.sql`)
+Result: the 61 JSON files hold 83,464 bytes (244 KB on disk), `data/rates.parquet` has 13,713 bytes,
+with the same 1,327 rows. Parquet is about 6 times smaller than the JSON content and about 18 times
+smaller than the disk space of the JSON files. `du` counts disk blocks: on macOS every small file
+takes at least one 4 KB block, so 61 files of about 1.4 KB take 244 KB.
+
+**Why is Parquet so much smaller?** JSON repeats the field names in every record and stores
+everything as text. Parquet stores the schema once, a date as a 4-byte number, and the data by
+column: all 1,327 values of `base` sit next to each other, all `EUR`, so dictionary encoding stores
+the value once and the whole column takes 53 bytes (`date` 5,340, `rate` 6,884). The same holds
+for `quote`. Similar values next to each other also compress better.
+
+**Why does the raw layer stay JSON?** Raw is what the source sent, byte for byte, so we can always
+go back to the original. A conversion is already a transformation with decisions (types, which
+fields), and a new field from the API would be lost silently. One file per month fits the ingest
+and the watermark, and a Parquet file is rewritten as a whole, not appended to. The Parquet file is
+derived and can be rebuilt with one command, so it is not in Git.
+
+**Columns or rows?** A columnar format is faster for analytical queries that read a few columns
+over many rows (average per month, MIN/MAX, a sum for a period): only the needed columns are read,
+and min/max statistics skip parts that cannot pass a filter. A row format is faster for whole single
+records: inserting one invoice, reading all fields of one customer by id, changing one row (OLTP,
+an application database), and appending records one by one.
+
+### Second quote currency (GBP) without changing the file layout: what breaks downstream?
+1. **Ingest.** Only the request changes: `quotes=USD` becomes `quotes=USD,GBP`. The file name stays
+   `YYYY-MM.json`, but a file now holds one record per (date, currency): about 42 to 46 per month,
+   about 2,654 in total. Silent trap: the file name does not say which currencies are inside.
+   `--since-last` fetches only from the watermark, so the old files would keep only USD and the
+   folder would mix two kinds of files. A full run with FIRST LAST is needed, and nothing checks it.
+2. **Checks.** `validate_response` would not fail: it only checks for a non-empty list whose records
+   have `date` and `rate`, so a GBP record passes. That is a finding in itself: the ingest does not
+   check that it got what it asked for. The load fails on "only EUR -> USD": rollback, the old table
+   stays, exit code 1. Loud and safe, as it should be.
+3. **Numbers and grain.** About 2,654 rows, still 1,303 dates; 2009-01-02 returns 2 rows. The lowest
+   rate becomes a GBP rate (EUR/GBP was about 0.78 to 0.98), so the 1.1942 check fails. The highest
+   stays 1.5120 only by chance. The grain changes from (source_file, date) to
+   (source_file, date, quote).
+4. **Downstream (P3).**
+   - If `stg_rates` removes duplicates by date only, it keeps an arbitrary row: sometimes USD,
+     sometimes GBP. Some invoices would be converted with about 0.85 instead of about 1.39, with no
+     error and no failing test, and the numbers would look plausible. The most dangerous case.
+   - If the duplicates stay, joining `fct_invoice` to the rate by date doubles every invoice: the
+     fan-out from P1 (20,848.62 instead of 2,328.60), revenue doubled.
+   - A `unique` test on `date` catches the second case, not the first. The first is caught only by a
+     `quote = 'USD'` filter in staging or a test on the currency (`accepted_values`).
+

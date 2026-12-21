@@ -259,3 +259,88 @@
 **Got stuck on**
 
 **Tomorrow (Day 4, Mon 21 Dec)**
+- Stretch P2: watermark `--since-last` (design first), JSON to Parquet, second currency (GBP), Polars.
+- Catch-up: "Fundamentals of Data Engineering" chapter 2.
+
+## Day 4 (Mon 21 Dec 2026)
+
+**Goals**
+- [x] Stretch P2: `--since-last` watermark with gap filling, tests
+- [x] Stretch P2: raw JSON to one Parquet file, compare sizes
+- [x] Stretch P2: second quote currency (GBP) without changing the file layout; what breaks downstream?
+- [x] Stretch P2: load step with Polars in lazy mode
+- [ ] Catch-up: "Fundamentals of Data Engineering" chapter 2
+- [ ] Peer review of PR #2 and #3 with a colleague, when they are ready
+
+**Decisions (P2 stretch: `--since-last`)**
+- The watermark is read from the file names in `data/raw/rates` (only exact `YYYY-MM.json`).
+  Raw files are the single source of truth: a file exists only if the month was fetched and
+  validated. A state file could drift from the files; the `raw.rates` table would tie ingest to load.
+- The watermark month itself is fetched again (the run starts AT the watermark, not after it).
+  Without `datetime.now()` the script cannot know whether that month was complete when fetched.
+  Deliberate deviation from the plan's "after it": one extra request, and a monthly run in P6
+  completes a partial month.
+- Arguments: `FIRST LAST` or `--since-last LAST`, mutually exclusive. LAST stays required; in P6
+  the orchestrator passes it from the run's logical date.
+- No raw files: error, exit 2 ("no raw files, run the first load with FIRST LAST").
+  Watermark = LAST: fetch that month, exit 0. Watermark after LAST: nothing to do, WARNING, exit 0.
+- Gaps: months missing between the oldest and the newest file are fetched in the same run, with a
+  WARNING each, so the next regular run repairs an earlier failed month.
+
+**Decisions (P2 stretch: Polars load)**
+- Polars 2.2.0 has lazy readers (`scan_csv`, `scan_parquet`, `scan_ndjson`, ...) but no lazy reader
+  for a JSON array; `scan_ndjson` needs one object per line. Options: (A) eager `pl.read_json` per
+  file, then `pl.concat(...).lazy()` for the rest; (B) convert to NDJSON first; (C) make the ingest
+  write NDJSON; (D) `scan_parquet` on `data/rates.parquet`.
+- Chosen: A. Raw stays untouched (C breaks decision 9), no second copy of raw (B), no load from a
+  derived file that can be stale (D). The data is small (83 KB, 61 files).
+- Cost, written down: no projection or predicate pushdown into the reader, because reading is already
+  done. For large data: a derived Parquet (or NDJSON) layer with `scan_parquet`, raw JSON as the source
+  of truth.
+
+**Done**
+- `--since-last LAST` in `ingest_rates.py` (decision 10a to 10g in the docstring), 54 tests pass.
+  Real runs: with all 61 files it fetched only 2013-12 (exit 0). With 2011-06 moved away it logged a
+  WARNING for the gap, fetched 2011-06 and 2013-12 (exit 0); the new 2011-06 file is byte-identical
+  to the old one (`cmp`), and `shasum -c` against Friday's checksums found no difference.
+- `scripts/rates_to_parquet.sql`: 61 JSON files (83,464 bytes) to `data/rates.parquet` (13,713 bytes),
+  1,327 rows, 1,303 dates, 61 source files. Answers in `answers.md` (P2 stretch).
+- GBP analysis in `answers.md` (P2 stretch): what changes in ingest, which checks fail, the new grain,
+  and what breaks silently in P3.
+- From the GBP analysis: `validate_response` now checks base == EUR and quote == USD for every record
+  (decision 11). A month with another currency fails at ingest and its old raw file stays.
+  57 tests pass; a real `--since-last 2013-12` run still passes.
+- `scripts/load_rates_polars.py`: eager read per file, lazy cast/select/sort, `loaded_at` added by
+  DuckDB, transaction and checks shared with `load_rates.py` (`replace_and_check`).
+  `scripts/compare_rates_loads.sql`: `EXCEPT ALL` in both directions = 0 rows, 1,327 rows each,
+  same schema including `loaded_at` (TIMESTAMPTZ). polars, polars-runtime-32 and pyarrow pinned.
+- All P2 stretch tasks done.
+
+**Learned**
+- Watermark = the newest point already loaded. Reading it from the data itself (file names) keeps one
+  source of truth; a separate state file can drift.
+- Refetching the watermark month makes a run safe for a month that was still running when fetched.
+- Gap filling makes a pipeline self-healing: the next regular run repairs a failed month.
+- argparse: optional positionals (`nargs="?"`) plus a manual rule with `parser.error()` (exit 2) for
+  "either FIRST LAST or --since-last LAST".
+- `caplog` in pytest checks log messages.
+- Parquet: schema once, typed values, data stored by column; dictionary encoding turns a column with
+  one repeated value into a few bytes (`base`: 53 bytes for 1,327 rows). `parquet_metadata()` shows
+  size and encoding per column.
+- `du` counts disk blocks (4 KB minimum per file on macOS), not file content; use `wc -c` for bytes.
+- A change in the source can break things loudly (a failing check) or silently (a plausible wrong
+  number). The silent cases are the dangerous ones: dedup by date alone could keep a GBP rate and
+  convert invoices with 0.85 instead of 1.39. A test on what a column may contain
+  (`accepted_values`) catches what a `unique` test cannot.
+- An ingest should check that it got what it asked for (base and quote), not only that the shape is right.
+- Polars: `DataFrame` holds data and runs each step at once; `LazyFrame` is a plan, run by `.collect()`
+  after optimization. `.explain()` shows the optimized plan (here the no-op `select` was folded away).
+  Lazy pays off at read time (pushdown into `scan_*`), which needs a lazy reader for the format.
+- `EXCEPT` removes duplicates, `EXCEPT ALL` counts them. With duplicate dates in raw, only `EXCEPT ALL`
+  proves two tables are equal row for row.
+- DuckDB reads a Polars DataFrame through Arrow (`con.register`), so `pyarrow` is a dependency.
+- Shared logic (transaction and checks) lives in one function used by both loads, not in two copies.
+
+**Got stuck on**
+
+**Tomorrow (Day 5, Tue 22 Dec)**
