@@ -354,6 +354,10 @@
   `fct_invoice`, `dim_track` and `dim_date`, reconciliation raw = fct_invoice = fct_invoice_line
   (raw DOUBLE sum rounded and cast to DECIMAL(10,2) before comparing).
   Full `dbt build`: 15 models, 89 data tests, PASS=104. Marts are tables, staging and intermediate views.
+- P3 step 12: P1 questions 4, 5 and 6 again over the marts, in `dbt/analyses/`. Same numbers as P1
+  (checked by running the compiled SQL): years 449.46 / 481.45 / 469.58 / 477.53 / 450.58; Iron Maiden
+  138.60 at the top; Rock 826.65 at the top. Q5 needs 1 join instead of 3, Q6 1 instead of 2; Q4 has one
+  join more (to `dim_date`). Part B done.
 
 **Learned**
 - Watermark = the newest point already loaded. Reading it from the data itself (file names) keeps one
@@ -405,6 +409,10 @@
   money lost or added in staging.
 - Hard-coded expected numbers in a test are an external reference on purpose; a test that computes
   them from the model only compares the model with itself.
+- In a star schema, revenue by artist and by genre is the same query with a different `GROUP BY`
+  attribute; the fan-out risk moves out of every query into tested models.
+- `dbt show` adds its own LIMIT (default 5 rows), so a query with its own LIMIT fails; analyses are
+  compiled by dbt (`ref()` works) but never built.
 - `dim_date` is generated, not derived from sales: a calendar from the invoices would have no row for a
   day without sales. `date_spine` takes an exclusive end date.
 - Weekday functions differ between warehouses (Sunday = 0 or 1, Snowflake's WEEK_START), so the ISO
