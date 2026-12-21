@@ -325,6 +325,11 @@
   subquery instead of `QUALIFY`), because `ASOF JOIN` syntax differs on Snowflake (P4). No currency
   filter in `stg_rates`: `accepted_values` on the source `raw.rates` instead, before the dedup.
 - P3 part A step 2: dbt-core 1.12.8 and dbt-duckdb 1.11.1 installed and pinned; dbt Core quickstart done.
+  dbt project and `profiles.yml` in `dbt/` (no secrets), `dbt debug`: all checks passed.
+- P3 part A steps 3 to 5: 10 sources with 22 tests (keys, `accepted_values` on base/quote), 10 staging
+  views (snake_case, `CAST` to DATE and DECIMAL), 2 singular tests on the raw rates.
+  `dbt build --select staging`: PASS=55. Checked in the database: stg_rates 1,303 rows (expected 1,303),
+  stg_invoices 412 (sum 2,328.60 as DECIMAL), stg_invoice_lines 2,240, stg_tracks 3,503, stg_customers 59.
 
 **Learned**
 - Watermark = the newest point already loaded. Reading it from the data itself (file names) keeps one
@@ -356,6 +361,14 @@
 - SCD2 records history only from the first snapshot run (December 2026); it cannot rebuild 2009-2013.
   Event-time data written at the moment of the sale (`Invoice.BillingCountry`) answers "at the time of
   sale" better than a dimension version.
+- dbt: `dbt_project.yml` configs apply only to models; a folder without models gives an "unused
+  configuration paths" warning. Run dbt from the project folder (profiles.yml and relative paths).
+- Generic test arguments go under `arguments:` in dbt 1.x now (e.g. `accepted_values`).
+- `stg_rates` dedup: `ROW_NUMBER() OVER (PARTITION BY date ORDER BY source_file)` keeps the row from
+  the date's own month file. A singular test proves the duplicate rows have the same rate, so the
+  choice cannot change a result; another proves a rate never has more than 4 decimals before the
+  `DECIMAL(10,4)` cast.
+- `dbt build` = run models and their tests in dependency order.
 
 **Got stuck on**
 
