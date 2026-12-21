@@ -381,6 +381,11 @@
   / 2,405.84 (the 7 + 7 invoices of customers 1 and 2 counted twice; Brazil 35 / 190.10).
   Tried on purpose: `load_chinook.sql` again after the simulation gives 63 rows (three versions for
   customers 1 and 2): the snapshot cannot tell a reload from a real change.
+- P3 "done when" from an empty database: `load_chinook.sql`, `load_rates.py`, `dbt build` (PASS=115)
+  gives `dim_customer` 59 / 59 / 59; then `simulate_second_load.sql` and `dbt build` (PASS=115) give
+  61 / 59 / 59, customer 1 Brazil (closed) and Porto (current), 412 / 2,328.60 with current customers,
+  Brazil 28 / 150.48, Portugal 21 / 116.86, and the wrong join 426 / 2,405.84. The whole pipeline is
+  reproducible.
 
 **Learned**
 - Watermark = the newest point already loaded. Reading it from the data itself (file names) keeps one
