@@ -330,6 +330,9 @@
   views (snake_case, `CAST` to DATE and DECIMAL), 2 singular tests on the raw rates.
   `dbt build --select staging`: PASS=55. Checked in the database: stg_rates 1,303 rows (expected 1,303),
   stg_invoices 412 (sum 2,328.60 as DECIMAL), stg_invoice_lines 2,240, stg_tracks 3,503, stg_customers 59.
+- P3 part B: `packages.yml` with dbt_utils 1.4.2 (`package-lock.yml` committed), `dim_date` with
+  `dbt_utils.date_spine`: 1,826 days (expected 1,826), 522 weekend days, every invoice date present.
+  `day_of_week_iso` checked against DuckDB's `isodow()` on all 1,826 days: 0 differences.
 
 **Learned**
 - Watermark = the newest point already loaded. Reading it from the data itself (file names) keeps one
@@ -369,6 +372,10 @@
   choice cannot change a result; another proves a rate never has more than 4 decimals before the
   `DECIMAL(10,4)` cast.
 - `dbt build` = run models and their tests in dependency order.
+- `dim_date` is generated, not derived from sales: a calendar from the invoices would have no row for a
+  day without sales. `date_spine` takes an exclusive end date.
+- Weekday functions differ between warehouses (Sunday = 0 or 1, Snowflake's WEEK_START), so the ISO
+  weekday is counted from a known Monday with `dbt.datediff` and `mod`.
 
 **Got stuck on**
 
