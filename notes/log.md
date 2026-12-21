@@ -358,6 +358,9 @@
   (checked by running the compiled SQL): years 449.46 / 481.45 / 469.58 / 477.53 / 450.58; Iron Maiden
   138.60 at the top; Rock 826.65 at the top. Q5 needs 1 join instead of 3, Q6 1 instead of 2; Q4 has one
   join more (to `dim_date`). Part B done.
+- P3 step 17: dedup removed from `stg_rates` on purpose: `PASS=81 ERROR=1 SKIP=22`, only
+  `unique_stg_rates_rate_date` failed (24 rows), `int_rates_daily` and `fct_invoice` with their tests
+  skipped. Restored, `PASS=104`. Written up in `answers.md` (P3).
 
 **Learned**
 - Watermark = the newest point already loaded. Reading it from the data itself (file names) keeps one
@@ -411,6 +414,9 @@
   them from the model only compares the model with itself.
 - In a star schema, revenue by artist and by genre is the same query with a different `GROUP BY`
   attribute; the fan-out risk moves out of every query into tested models.
+- A failing test makes dbt SKIP everything downstream. That protects tables (they keep the last good
+  build), not views: a view reads its inputs at query time, so bad staging spreads at once through
+  a chain of views and stops only at the first table.
 - `dbt show` adds its own LIMIT (default 5 rows), so a query with its own LIMIT fails; analyses are
   compiled by dbt (`ref()` works) but never built.
 - `dim_date` is generated, not derived from sales: a calendar from the invoices would have no row for a

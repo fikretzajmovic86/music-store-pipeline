@@ -213,3 +213,39 @@ an application database), and appending records one by one.
    - A `unique` test on `date` catches the second case, not the first. The first is caught only by a
      `quote = 'USD'` filter in staging or a test on the currency (`accepted_values`).
 
+## P3: Star schema with dbt
+
+### A test seen failing on purpose (step 17)
+Broken on purpose: the dedup filter in `stg_rates` (`where rn = 1`) commented out, then `dbt build`.
+
+Prediction, written before the run: `unique` on `stg_rates.rate_date` fails with 24 rows; dbt skips
+everything downstream (`int_rates_daily`, `fct_invoice` and their tests); `fct_invoice_line` is still
+built, because it does not depend on the rates.
+
+Result (21 Dec 2026, 14:39): `PASS=81 ERROR=1 SKIP=22`. The only failing test was
+`unique_stg_rates_rate_date`: "Got 24 results, configured to fail if != 0". Skipped: the model
+`int_rates_daily` and its 7 tests, the model `fct_invoice` and its 10 tests, `assert_facts_reconcile`,
+and the `relationships` test from `fct_invoice_line` to `fct_invoice`. `fct_invoice_line` was built.
+The prediction was right.
+
+What SKIP means: dbt does not build models downstream of a failing test, so the bad staging data does
+not spread into the marts; `fct_invoice`, a table, keeps its last good content. Repaired with
+`git restore` and `dbt build`: `PASS=104` again.
+
+What would have been silent without the test: today the numbers would stay right, because the
+`ROW_NUMBER` in `int_rates_daily` picks one row per day and the duplicate rows carry the same rate.
+That is luck in the design, not a guarantee. With different rates the choice would be arbitrary
+(caught by `assert_duplicate_rate_dates_agree`), and a direct join on the date would fan out
+(caught by the `unique` test at the source of the problem).
+
+SKIP protects tables, not views. During the broken build `stg_rates` was rebuilt without the dedup
+before its test failed, so it returned 1,327 rows with duplicates. `int_rates_daily` was "skipped",
+but a view stores no data: it read the broken `stg_rates` at once. It still returned 1,826 correct
+rows, only because its `ROW_NUMBER` swallows duplicates with the same rate: luck, not protection.
+So my first claim ("bad staging does not spread into the marts") was not quite right: bad staging
+spreads at once through a chain of views, whatever dbt skips. It stops only at the first table,
+here `fct_invoice`, which kept the content of the last good build. A failing test only prevents the
+next table from being rebuilt. If `int_rates_daily` were a table, the skip would have frozen it at
+its last good state and the bad staging would have stopped there. The trade-off: a view is always
+fresh, also when it is wrong; a table keeps the last good state, also when it is stale.
+
