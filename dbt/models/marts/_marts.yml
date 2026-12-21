@@ -46,3 +46,31 @@ models:
         data_tests: [not_null]
       - name: media_type_name
         data_tests: [not_null]
+
+  - name: fct_invoice
+    description: >
+      One row per invoice (412). Line counts are aggregated before the join
+      (no fan-out). total_eur is rounded to cents per invoice and stored as
+      DECIMAL(10,2) (DuckDB's DECIMAL / DECIMAL is a DOUBLE).
+    data_tests:
+      - dbt_utils.equal_rowcount:
+          arguments:
+            compare_model: ref('stg_invoices')
+    columns:
+      - name: invoice_id
+        data_tests: [unique, not_null]
+      - name: invoice_date
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date_day
+      - name: usd_per_eur
+        description: "Rate used: last ECB rate on or before the invoice date (int_rates_daily)."
+        data_tests: [not_null]
+      - name: rate_date
+        description: "Date of the rate used. Differs from invoice_date on weekends and ECB holidays."
+        data_tests: [not_null]
+      - name: total_eur
+        data_tests: [not_null]

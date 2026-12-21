@@ -343,6 +343,12 @@
   with the calendar's own span instead of a fixed 1,826.
   Preview against stg_invoices: 122 invoices with rate_date <> invoice date, 1,733.53 EUR when rounded
   per invoice (both as expected).
+- `fct_invoice`: line counts aggregated before the join, `total_eur` = ROUND(usd / rate, 2) cast to
+  DECIMAL(10,2). Checked in the database, all as expected: 412 rows, 2,328.60 USD, 1,733.53 EUR
+  (DECIMAL), 122 invoices with an earlier rate; invoice 1 = 2008-12-31, 1.3917, 1.98 USD, 1.42 EUR;
+  invoice 412 = 2013-12-20, 1.3655, 1.99 USD, 1.46 EUR; euros per year 323.43, 362.16, 336.32,
+  371.79, 339.83. Tests: keys, `equal_rowcount`, `relationships` to `dim_date`, control totals,
+  every invoice equals the sum of its lines.
 
 **Learned**
 - Watermark = the newest point already loaded. Reading it from the data itself (file names) keeps one
