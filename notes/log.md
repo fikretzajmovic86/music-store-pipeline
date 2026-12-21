@@ -268,7 +268,7 @@
 - [x] Stretch P2: `--since-last` watermark with gap filling, tests
 - [x] Stretch P2: raw JSON to one Parquet file, compare sizes
 - [x] Stretch P2: second quote currency (GBP) without changing the file layout; what breaks downstream?
-- [ ] Stretch P2: load step with Polars in lazy mode
+- [x] Stretch P2: load step with Polars in lazy mode
 - [ ] Catch-up: "Fundamentals of Data Engineering" chapter 2
 - [ ] Peer review of PR #2 and #3 with a colleague, when they are ready
 
@@ -287,6 +287,17 @@
 - Gaps: months missing between the oldest and the newest file are fetched in the same run, with a
   WARNING each, so the next regular run repairs an earlier failed month.
 
+**Decisions (P2 stretch: Polars load)**
+- Polars 2.2.0 has lazy readers (`scan_csv`, `scan_parquet`, `scan_ndjson`, ...) but no lazy reader
+  for a JSON array; `scan_ndjson` needs one object per line. Options: (A) eager `pl.read_json` per
+  file, then `pl.concat(...).lazy()` for the rest; (B) convert to NDJSON first; (C) make the ingest
+  write NDJSON; (D) `scan_parquet` on `data/rates.parquet`.
+- Chosen: A. Raw stays untouched (C breaks decision 9), no second copy of raw (B), no load from a
+  derived file that can be stale (D). The data is small (83 KB, 61 files).
+- Cost, written down: no projection or predicate pushdown into the reader, because reading is already
+  done. For large data: a derived Parquet (or NDJSON) layer with `scan_parquet`, raw JSON as the source
+  of truth.
+
 **Done**
 - `--since-last LAST` in `ingest_rates.py` (decision 10a to 10g in the docstring), 54 tests pass.
   Real runs: with all 61 files it fetched only 2013-12 (exit 0). With 2011-06 moved away it logged a
@@ -299,6 +310,11 @@
 - From the GBP analysis: `validate_response` now checks base == EUR and quote == USD for every record
   (decision 11). A month with another currency fails at ingest and its old raw file stays.
   57 tests pass; a real `--since-last 2013-12` run still passes.
+- `scripts/load_rates_polars.py`: eager read per file, lazy cast/select/sort, `loaded_at` added by
+  DuckDB, transaction and checks shared with `load_rates.py` (`replace_and_check`).
+  `scripts/compare_rates_loads.sql`: `EXCEPT ALL` in both directions = 0 rows, 1,327 rows each,
+  same schema including `loaded_at` (TIMESTAMPTZ). polars, polars-runtime-32 and pyarrow pinned.
+- All P2 stretch tasks done.
 
 **Learned**
 - Watermark = the newest point already loaded. Reading it from the data itself (file names) keeps one
@@ -317,6 +333,13 @@
   convert invoices with 0.85 instead of 1.39. A test on what a column may contain
   (`accepted_values`) catches what a `unique` test cannot.
 - An ingest should check that it got what it asked for (base and quote), not only that the shape is right.
+- Polars: `DataFrame` holds data and runs each step at once; `LazyFrame` is a plan, run by `.collect()`
+  after optimization. `.explain()` shows the optimized plan (here the no-op `select` was folded away).
+  Lazy pays off at read time (pushdown into `scan_*`), which needs a lazy reader for the format.
+- `EXCEPT` removes duplicates, `EXCEPT ALL` counts them. With duplicate dates in raw, only `EXCEPT ALL`
+  proves two tables are equal row for row.
+- DuckDB reads a Polars DataFrame through Arrow (`con.register`), so `pyarrow` is a dependency.
+- Shared logic (transaction and checks) lives in one function used by both loads, not in two copies.
 
 **Got stuck on**
 
