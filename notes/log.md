@@ -386,6 +386,7 @@
   61 / 59 / 59, customer 1 Brazil (closed) and Porto (current), 412 / 2,328.60 with current customers,
   Brazil 28 / 150.48, Portugal 21 / 116.86, and the wrong join 426 / 2,405.84. The whole pipeline is
   reproducible.
+- answers.md: all seven P3 questions answered. P3 core done.
 
 **Learned**
 - Watermark = the newest point already loaded. Reading it from the data itself (file names) keeps one
