@@ -333,6 +333,9 @@
 - P3 part B: `packages.yml` with dbt_utils 1.4.2 (`package-lock.yml` committed), `dim_date` with
   `dbt_utils.date_spine`: 1,826 days (expected 1,826), 522 weekend days, every invoice date present.
   `day_of_week_iso` checked against DuckDB's `isodow()` on all 1,826 days: 0 differences.
+- `dim_track`: 3,503 rows, LEFT JOINs to album, artist, genre and media type; `unique` + `equal_rowcount`
+  prove no track is added or lost, `not_null` on the four attributes. Natural key `track_id` (type 1),
+  `design.md` updated to match.
 
 **Learned**
 - Watermark = the newest point already loaded. Reading it from the data itself (file names) keeps one
@@ -372,11 +375,16 @@
   choice cannot change a result; another proves a rate never has more than 4 decimals before the
   `DECIMAL(10,4)` cast.
 - `dbt build` = run models and their tests in dependency order.
+- A flattened dimension: LEFT JOIN so a row never disappears silently, `not_null` so a missing attribute
+  is loud, `unique` + `equal_rowcount` against the base model so the row count is proven.
 - `dim_date` is generated, not derived from sales: a calendar from the invoices would have no row for a
   day without sales. `date_spine` takes an exclusive end date.
 - Weekday functions differ between warehouses (Sunday = 0 or 1, Snowflake's WEEK_START), so the ISO
   weekday is counted from a known Monday with `dbt.datediff` and `mod`.
 
 **Got stuck on**
+- `docs/design.md` was saved over with the first draft (a stale VS Code tab), 62 lines of reviewed
+  decisions gone. Found in `git diff` before committing, restored with `git restore docs/design.md`.
+  Lesson: read `git diff` before every commit, and reopen a file after restoring it.
 
 **Tomorrow (Day 5, Tue 22 Dec)**

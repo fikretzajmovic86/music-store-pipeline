@@ -16,7 +16,7 @@ Two facts, because the questions need two different grains.
 | Fact | Grain (one row per ...) | Rows | Measures | Keys | Answers |
 |---|---|---|---|---|---|
 | `fct_invoice` | one invoice | 412 | `total_usd`, `total_eur`, `usd_per_eur`, `rate_date`, `line_count`, `distinct_track_count` | `invoice_id` (degenerate), `customer_key`, `date_key`, `billing_country` (degenerate) | 1, 2, 4 |
-| `fct_invoice_line` | one invoice line (one track on one invoice) | 2,240 | `unit_price_usd`, `quantity`, `amount_usd` | `invoice_line_id`, `invoice_id` (degenerate), `track_key`, `customer_key`, `date_key` | 3 |
+| `fct_invoice_line` | one invoice line (one track on one invoice) | 2,240 | `unit_price_usd`, `quantity`, `amount_usd` | `invoice_line_id`, `invoice_id` (degenerate), `track_id`, `customer_key`, `date_key` | 3 |
 
 Extra columns on `fct_invoice`:
 - `rate_date`: the date of the rate that was actually used. It makes the as-of rule visible and testable: the plan expects 122 invoices where `rate_date <> invoice_date` (checked against the calendar: 122 invoices fall on a weekend or an ECB/TARGET holiday).
@@ -37,7 +37,7 @@ Money is `DECIMAL`, not `DOUBLE` (P1 lesson: 37.620000000000005).
 | Dimension | Grain (one row per ...) | Rows | Main attributes |
 |---|---|---|---|
 | `dim_customer` | one version of a customer (SCD type 2, part D); until part D, one row per customer | 59 now | `customer_key` (surrogate), `customer_id`, name, `city`, `country`, `valid_from`, `valid_to`, `is_current` |
-| `dim_track` | one track | 3,503 | `track_key`, `track_id`, track name, `album_title`, `artist_name`, `genre_name`, `media_type_name` |
+| `dim_track` | one track | 3,503 | `track_id` (natural key, no history), track name, `album_title`, `artist_name`, `genre_name`, `media_type_name` |
 | `dim_date` | one calendar day | 1,826 (2009-01-01 to 2013-12-31) | `date_key`, `date`, `year`, `month`, `month_start`, `quarter`, `day_of_week`, `is_weekend` |
 
 - Album, artist, genre and media type are flattened into `dim_track` (a star, not a snowflake). Every track has an album, genre and media type (checked: 0 NULLs), and artist comes through the album.
@@ -128,7 +128,7 @@ erDiagram
     dim_customer ||--o{ fct_invoice : "customer_key (version valid on invoice date)"
     dim_date ||--o{ fct_invoice_line : "date_key"
     dim_customer ||--o{ fct_invoice_line : "customer_key"
-    dim_track ||--o{ fct_invoice_line : "track_key"
+    dim_track ||--o{ fct_invoice_line : "track_id"
     int_rates_daily ||..o{ fct_invoice : "rate on or before invoice date (build time)"
 
     fct_invoice {
@@ -146,7 +146,7 @@ erDiagram
     fct_invoice_line {
         int invoice_line_id "grain: one invoice line"
         int invoice_id
-        int track_key
+        int track_id
         int customer_key
         int date_key
         decimal unit_price_usd
@@ -162,7 +162,7 @@ erDiagram
         bool is_current
     }
     dim_track {
-        int track_key "one track"
+        int track_id "one track, natural key"
         string album_title
         string artist_name
         string genre_name

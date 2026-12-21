@@ -17,3 +17,32 @@ models:
           - accepted_values:
               arguments:
                 values: [1, 2, 3, 4, 5, 6, 7]
+
+  - name: dim_track
+    description: >
+      One row per track (3,503), with album, artist, genre and media type
+      flattened into it. LEFT JOINs to the "one" side only: the row count must
+      equal stg_tracks, and every attribute must be found.
+    data_tests:
+      - dbt_utils.equal_rowcount:          # no track lost (and none added)
+          arguments:
+            compare_model: ref('stg_tracks')
+    columns:
+      - name: track_id
+        description: "Natural key of the track."
+        data_tests: [unique, not_null]     # unique fails if a join doubled a track
+      - name: album_title
+        data_tests: [not_null]             # NULL = the LEFT JOIN found no album
+      - name: artist_name
+        description: >
+          The artist of the ALBUM, not necessarily the performer of the track.
+          Chinook links artists to albums only (Track -> Album -> Artist).
+          Compilations are filed under the album artist "Various Artists"
+          (4 albums, 56 tracks), so revenue per artist counts those tracks
+          for "Various Artists", not for the musicians who play them. The
+          track's composer column is free text and cannot replace it.
+        data_tests: [not_null]
+      - name: genre_name
+        data_tests: [not_null]
+      - name: media_type_name
+        data_tests: [not_null]
