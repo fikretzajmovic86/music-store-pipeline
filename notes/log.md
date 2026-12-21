@@ -269,8 +269,8 @@
 - [x] Stretch P2: raw JSON to one Parquet file, compare sizes
 - [x] Stretch P2: second quote currency (GBP) without changing the file layout; what breaks downstream?
 - [x] Stretch P2: load step with Polars in lazy mode
-- [ ] Catch-up: "Fundamentals of Data Engineering" chapter 2
-- [ ] Peer review of PR #2 and #3 with a colleague, when they are ready
+- [x] Catch-up: "Fundamentals of Data Engineering" chapter 2
+- [x] Peer review of PR #3 (P2) by a colleague: approved
 
 **Decisions (P2 stretch: `--since-last`)**
 - The watermark is read from the file names in `data/raw/rates` (only exact `YYYY-MM.json`).
@@ -314,7 +314,9 @@
   DuckDB, transaction and checks shared with `load_rates.py` (`replace_and_check`).
   `scripts/compare_rates_loads.sql`: `EXCEPT ALL` in both directions = 0 rows, 1,327 rows each,
   same schema including `loaded_at` (TIMESTAMPTZ). polars, polars-runtime-32 and pyarrow pinned.
-- All P2 stretch tasks done.
+- All P2 stretch tasks done, merged with the `p2-stretch` pull request.
+- Catch-up: "Fundamentals of Data Engineering", chapter 2.
+- Peer review: a colleague reviewed PR #3 (P2) and approved it.
 
 **Learned**
 - Watermark = the newest point already loaded. Reading it from the data itself (file names) keeps one
