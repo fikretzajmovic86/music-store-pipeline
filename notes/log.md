@@ -361,6 +361,13 @@
 - P3 step 17: dedup removed from `stg_rates` on purpose: `PASS=81 ERROR=1 SKIP=22`, only
   `unique_stg_rates_rate_date` failed (24 rows), `int_rates_daily` and `fct_invoice` with their tests
   skipped. Restored, `PASS=104`. Written up in `answers.md` (P3).
+- P3 step 16: `assert_every_invoice_has_a_rate.sql` starts from `stg_invoices`, so it also catches an
+  invoice missing from `fct_invoice` (which `not_null` cannot see) and says which invoice and why.
+  Step 18: a description on every mart and every mart column; `dbt docs generate` and `dbt docs serve`,
+  lineage graph read. Full build `PASS=105`. Part C done.
+- Lineage (`dbt ls --select <model>+`): `stg_invoices` and `stg_invoice_lines` stop the most models
+  (both facts and the three analyses); `dim_date` has the most tests depending on it (28). Matches the
+  experiment: `stg_rates` stopped only the rates branch, `fct_invoice_line` was still built.
 
 **Learned**
 - Watermark = the newest point already loaded. Reading it from the data itself (file names) keeps one

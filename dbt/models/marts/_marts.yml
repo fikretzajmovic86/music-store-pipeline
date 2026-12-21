@@ -2,36 +2,55 @@ version: 2
 
 models:
   - name: dim_date
-    description: "One row per calendar day, 2009-01-01 to 2013-12-31, generated (not derived from sales)."
+    description: >
+      Calendar dimension: one row per day, 2009-01-01 to 2013-12-31 (1,826 days).
+      Generated with dbt_utils.date_spine, not derived from sales, so days
+      without sales still exist (they show up as 0, not as missing).
     data_tests:
       - dbt_utils.expression_is_true:
           arguments:
             expression: "date_day between cast('2009-01-01' as date) and cast('2013-12-31' as date)"
     columns:
       - name: date_key
+        description: "Integer key in the form yyyymmdd (e.g. 20090101): readable and sorts like the date."
         data_tests: [unique, not_null]
       - name: date_day
+        description: "The calendar day. Facts join on this column (invoice_date = date_day)."
         data_tests: [unique, not_null]
+      - name: year
+        description: "Calendar year."
+      - name: quarter
+        description: "Calendar quarter, 1 to 4."
+      - name: month
+        description: "Calendar month, 1 to 12."
+      - name: month_start
+        description: "First day of the month, for grouping by month."
       - name: day_of_week_iso
+        description: "ISO day of week: Monday = 1 .. Sunday = 7 (computed portably from a known Monday)."
         data_tests:
           - accepted_values:
               arguments:
                 values: [1, 2, 3, 4, 5, 6, 7]
+      - name: is_weekend
+        description: "True on Saturday and Sunday (the ECB publishes no rate on those days)."
 
   - name: dim_track
     description: >
-      One row per track (3,503), with album, artist, genre and media type
-      flattened into it. LEFT JOINs to the "one" side only: the row count must
-      equal stg_tracks, and every attribute must be found.
+      Track dimension: one row per track (3,503), with album, artist, genre and
+      media type flattened into it. LEFT JOINs to the "one" side only: the row
+      count must equal stg_tracks, and every attribute must be found.
     data_tests:
       - dbt_utils.equal_rowcount:          # no track lost (and none added)
           arguments:
             compare_model: ref('stg_tracks')
     columns:
       - name: track_id
-        description: "Natural key of the track."
+        description: "Natural key of the track (no history, so no surrogate key)."
         data_tests: [unique, not_null]     # unique fails if a join doubled a track
+      - name: track_name
+        description: "Name of the track."
       - name: album_title
+        description: "Title of the album the track is on."
         data_tests: [not_null]             # NULL = the LEFT JOIN found no album
       - name: artist_name
         description: >
@@ -43,51 +62,74 @@ models:
           track's composer column is free text and cannot replace it.
         data_tests: [not_null]
       - name: genre_name
+        description: "Genre of the track."
         data_tests: [not_null]
       - name: media_type_name
+        description: "Media type of the track, e.g. MPEG audio file."
         data_tests: [not_null]
+      - name: unit_price_usd
+        description: "Current list price in USD, DECIMAL(10,2). Sales use the price on the invoice line, not this one."
 
   - name: fct_invoice
     description: >
-      One row per invoice (412). Line counts are aggregated before the join
-      (no fan-out). total_eur is rounded to cents per invoice and stored as
-      DECIMAL(10,2) (DuckDB's DECIMAL / DECIMAL is a DOUBLE).
+      Invoice fact: one row per invoice (412). Line counts are aggregated
+      before the join (no fan-out). EUR: total_usd / usd_per_eur, rounded to
+      cents per invoice, DECIMAL(10,2) (DuckDB's DECIMAL / DECIMAL is a DOUBLE).
+      Answers: revenue per month in USD and EUR, average invoice per country,
+      revenue per country at the time of sale (billing_country).
     data_tests:
       - dbt_utils.equal_rowcount:
           arguments:
             compare_model: ref('stg_invoices')
     columns:
       - name: invoice_id
+        description: "Key: one row per invoice."
         data_tests: [unique, not_null]
+      - name: customer_id
+        description: "Customer of the invoice. The SCD2 version key (customer_key) is added in part D."
       - name: invoice_date
+        description: "Date of the invoice (no time of day in the source)."
         data_tests:
           - not_null
           - relationships:
               arguments:
                 to: ref('dim_date')
                 field: date_day
+      - name: billing_country
+        description: "Country written on the invoice at the time of sale. Used for 'revenue per country at the time of sale'."
+      - name: line_count
+        description: "Number of invoice lines."
+      - name: distinct_track_count
+        description: "Number of different tracks on the invoice."
+      - name: total_usd
+        description: "Invoice total in USD, DECIMAL(10,2). Sum = 2,328.60."
       - name: usd_per_eur
         description: "Rate used: last ECB rate on or before the invoice date (int_rates_daily)."
         data_tests: [not_null]
       - name: rate_date
-        description: "Date of the rate used. Differs from invoice_date on weekends and ECB holidays."
+        description: "Date of the rate used. Differs from invoice_date on weekends and ECB holidays (122 invoices)."
         data_tests: [not_null]
       - name: total_eur
+        description: "total_usd / usd_per_eur, rounded to cents per invoice. Sum = 1,733.53."
         data_tests: [not_null]
 
   - name: fct_invoice_line
     description: >
-      One row per invoice line (2,240). Customer and date come from the invoice
-      (many-to-one join, row count unchanged). amount_usd = unit price x quantity,
-      DECIMAL(10,2). No EUR on lines: EUR is only on fct_invoice.
+      Invoice line fact: one row per invoice line (2,240), i.e. one track on
+      one invoice. Customer and date come from the invoice (many-to-one join,
+      row count unchanged). Answers revenue per genre and per artist (join to
+      dim_track). USD only: EUR lives on fct_invoice, because lines converted
+      and rounded one by one do not add up to the invoice.
     data_tests:
       - dbt_utils.equal_rowcount:
           arguments:
             compare_model: ref('stg_invoice_lines')
     columns:
       - name: invoice_line_id
+        description: "Key: one row per invoice line."
         data_tests: [unique, not_null]
       - name: invoice_id
+        description: "Invoice the line belongs to (degenerate dimension)."
         data_tests:
           - not_null
           - relationships:
@@ -95,6 +137,7 @@ models:
                 to: ref('fct_invoice')
                 field: invoice_id
       - name: track_id
+        description: "Track sold on this line. Join to dim_track for album, artist and genre."
         data_tests:
           - not_null
           - relationships:
@@ -102,13 +145,20 @@ models:
                 to: ref('dim_track')
                 field: track_id
       - name: customer_id
+        description: "Customer of the invoice (from stg_invoices)."
         data_tests: [not_null]       # NULL = the line's invoice was not found
       - name: invoice_date
+        description: "Date of the invoice (from stg_invoices)."
         data_tests:
           - not_null
           - relationships:
               arguments:
                 to: ref('dim_date')
                 field: date_day
+      - name: quantity
+        description: "Units sold on the line (1 for every line in Chinook)."
+      - name: unit_price_usd
+        description: "Price per unit on the invoice, USD, DECIMAL(10,2)."
       - name: amount_usd
+        description: "unit_price_usd x quantity, DECIMAL(10,2). Sum = 2,328.60, equal to fct_invoice and raw Invoice."
         data_tests: [not_null]
