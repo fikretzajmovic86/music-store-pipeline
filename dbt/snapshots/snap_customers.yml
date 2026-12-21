@@ -1,0 +1,46 @@
+# SCD type 2 history of customers (P3 part D), YAML form (dbt 1.9+).
+#
+# Strategy: check, not timestamp. Chinook has no "last modified" column, and a
+# column that changes on every load (like loaded_at) would turn every run into
+# a "change". check compares the listed columns with the latest version and
+# writes a new version only when one of them is different.
+#
+# check_cols: listed explicitly, not `all`. With `all`, any column added to
+# stg_customers later (e.g. a load timestamp) would silently become a trigger
+# and create a new version of every customer on every run. The list says which
+# changes count as history: today every descriptive column of a customer
+# (name, company, address, contact, support rep). customer_id is the key.
+#
+# Note: a column NOT in this list is not refreshed either. The snapshot keeps
+# its value from the version's start, so an added column must be a deliberate
+# decision: history (add it here) or not (take it from stg_customers).
+#
+# Schema: `schema: snapshots` goes through generate_schema_name, so with the
+# target schema `analytics` the table lands in `analytics_snapshots`, not in
+# `snapshots` (dbt's custom schema rule: <target_schema>_<custom_schema>).
+#
+# hard_deletes: invalidate: a customer that disappears from the source gets
+# its current version closed (dbt_valid_to set) instead of staying "current".
+
+snapshots:
+  - name: snap_customers
+    relation: ref('stg_customers')
+    description: "SCD2 history of stg_customers: one row per version of a customer."
+    config:
+      schema: snapshots
+      unique_key: customer_id
+      strategy: check
+      check_cols:
+        - first_name
+        - last_name
+        - company
+        - address
+        - city
+        - state
+        - country
+        - postal_code
+        - phone
+        - fax
+        - email
+        - support_rep_id
+      hard_deletes: invalidate

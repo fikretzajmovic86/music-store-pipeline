@@ -368,6 +368,11 @@
 - Lineage (`dbt ls --select <model>+`): `stg_invoices` and `stg_invoice_lines` stop the most models
   (both facts and the three analyses); `dim_date` has the most tests depending on it (28). Matches the
   experiment: `stg_rates` stopped only the rates branch, `fct_invoice_line` was still built.
+- P3 part D steps 19 and 20: snapshot `snap_customers` (YAML, strategy `check` with an explicit column
+  list, `hard_deletes: invalidate`) in schema `analytics_snapshots`; `dim_customer` on top with
+  `customer_key` = surrogate of (customer_id, dbt_valid_from), `valid_from`, `valid_to` (9999-12-31 for
+  the current version), `is_current`. Build `PASS=115`. Checked: 59 rows, 59 current, 59 customers,
+  every `valid_from` = the first snapshot run (21 Dec 2026). Customer 1 is Luís (with the accent).
 
 **Learned**
 - Watermark = the newest point already loaded. Reading it from the data itself (file names) keeps one
@@ -424,6 +429,11 @@
 - A failing test makes dbt SKIP everything downstream. That protects tables (they keep the last good
   build), not views: a view reads its inputs at query time, so bad staging spreads at once through
   a chain of views and stops only at the first table.
+- Snapshot strategy `check` compares column values (no reliable `updated_at` in Chinook); an explicit
+  `check_cols` list decides what counts as a business change. A custom schema becomes
+  `<target_schema>_<custom>` (`analytics_snapshots`).
+- SCD2 validity is a half-open interval: `valid_from <= x and x < valid_to`. With `BETWEEN` (both ends
+  included) a moment equal to `valid_to` matches two versions and fans out.
 - `dbt show` adds its own LIMIT (default 5 rows), so a query with its own LIMIT fails; analyses are
   compiled by dbt (`ref()` works) but never built.
 - `dim_date` is generated, not derived from sales: a calendar from the invoices would have no row for a

@@ -162,3 +162,33 @@ models:
       - name: amount_usd
         description: "unit_price_usd x quantity, DECIMAL(10,2). Sum = 2,328.60, equal to fct_invoice and raw Invoice."
         data_tests: [not_null]
+
+  - name: dim_customer
+    description: >
+      Customer dimension, SCD type 2: one row per version of a customer, from
+      the snapshot snap_customers. The current version has is_current = true
+      and valid_to = 9999-12-31. History starts when the snapshot first ran
+      (December 2026), so it cannot answer "country at the time of sale" for
+      2009-2013 sales: that uses fct_invoice.billing_country.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [customer_id, valid_from]
+    columns:
+      - name: customer_key
+        description: "Surrogate key per version: hash of customer_id + valid_from."
+        data_tests: [unique, not_null]
+      - name: customer_id
+        description: "Natural key of the customer. Repeats once per version."
+        data_tests: [not_null]
+      - name: country
+        description: "Country in this version (SCD2: changes create a new version)."
+      - name: valid_from
+        description: "Start of this version (when the snapshot saw it first)."
+        data_tests: [not_null]
+      - name: valid_to
+        description: "End of this version; 9999-12-31 for the current version."
+        data_tests: [not_null]
+      - name: is_current
+        description: "True for the version valid now. Exactly one per customer (tested)."
+        data_tests: [not_null]
