@@ -266,7 +266,7 @@
 
 **Goals**
 - [x] Stretch P2: `--since-last` watermark with gap filling, tests
-- [ ] Stretch P2: raw JSON to one Parquet file, compare sizes
+- [x] Stretch P2: raw JSON to one Parquet file, compare sizes
 - [ ] Stretch P2: second quote currency (GBP) without changing the file layout; what breaks downstream?
 - [ ] Stretch P2: load step with Polars in lazy mode
 - [ ] Catch-up: "Fundamentals of Data Engineering" chapter 2
@@ -292,6 +292,8 @@
   Real runs: with all 61 files it fetched only 2013-12 (exit 0). With 2011-06 moved away it logged a
   WARNING for the gap, fetched 2011-06 and 2013-12 (exit 0); the new 2011-06 file is byte-identical
   to the old one (`cmp`), and `shasum -c` against Friday's checksums found no difference.
+- `scripts/rates_to_parquet.sql`: 61 JSON files (83,464 bytes) to `data/rates.parquet` (13,713 bytes),
+  1,327 rows, 1,303 dates, 61 source files. Answers in `answers.md` (P2 stretch).
 
 **Learned**
 - Watermark = the newest point already loaded. Reading it from the data itself (file names) keeps one
@@ -301,6 +303,10 @@
 - argparse: optional positionals (`nargs="?"`) plus a manual rule with `parser.error()` (exit 2) for
   "either FIRST LAST or --since-last LAST".
 - `caplog` in pytest checks log messages.
+- Parquet: schema once, typed values, data stored by column; dictionary encoding turns a column with
+  one repeated value into a few bytes (`base`: 53 bytes for 1,327 rows). `parquet_metadata()` shows
+  size and encoding per column.
+- `du` counts disk blocks (4 KB minimum per file on macOS), not file content; use `wc -c` for bytes.
 
 **Got stuck on**
 

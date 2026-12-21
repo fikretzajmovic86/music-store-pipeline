@@ -163,3 +163,30 @@ Not tested:
 Why: the unit tests cover the decisions that are mine (retries, validation, file handling, load
 rules). The parts that belong to other systems (API, network, disk) were checked with real runs or
 are only argued.
+
+## P2 stretch
+
+### Raw JSON to one Parquet file (`scripts/rates_to_parquet.sql`)
+Result: the 61 JSON files hold 83,464 bytes (244 KB on disk), `data/rates.parquet` has 13,713 bytes,
+with the same 1,327 rows. Parquet is about 6 times smaller than the JSON content and about 18 times
+smaller than the disk space of the JSON files. `du` counts disk blocks: on macOS every small file
+takes at least one 4 KB block, so 61 files of about 1.4 KB take 244 KB.
+
+**Why is Parquet so much smaller?** JSON repeats the field names in every record and stores
+everything as text. Parquet stores the schema once, a date as a 4-byte number, and the data by
+column: all 1,327 values of `base` sit next to each other, all `EUR`, so dictionary encoding stores
+the value once and the whole column takes 53 bytes (`date` 5,340, `rate` 6,884). The same holds
+for `quote`. Similar values next to each other also compress better.
+
+**Why does the raw layer stay JSON?** Raw is what the source sent, byte for byte, so we can always
+go back to the original. A conversion is already a transformation with decisions (types, which
+fields), and a new field from the API would be lost silently. One file per month fits the ingest
+and the watermark, and a Parquet file is rewritten as a whole, not appended to. The Parquet file is
+derived and can be rebuilt with one command, so it is not in Git.
+
+**Columns or rows?** A columnar format is faster for analytical queries that read a few columns
+over many rows (average per month, MIN/MAX, a sum for a period): only the needed columns are read,
+and min/max statistics skip parts that cannot pass a filter. A row format is faster for whole single
+records: inserting one invoice, reading all fields of one customer by id, changing one row (OLTP,
+an application database), and appending records one by one.
+
