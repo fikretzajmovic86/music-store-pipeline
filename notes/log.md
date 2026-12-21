@@ -349,6 +349,11 @@
   invoice 412 = 2013-12-20, 1.3655, 1.99 USD, 1.46 EUR; euros per year 323.43, 362.16, 336.32,
   371.79, 339.83. Tests: keys, `equal_rowcount`, `relationships` to `dim_date`, control totals,
   every invoice equals the sum of its lines.
+- `fct_invoice_line`: 2,240 rows (412 invoices), customer and date from `stg_invoices` (many-to-one),
+  `amount_usd` DECIMAL(10,2), sum 2,328.60. Tests: key, `equal_rowcount`, `relationships` to
+  `fct_invoice`, `dim_track` and `dim_date`, reconciliation raw = fct_invoice = fct_invoice_line
+  (raw DOUBLE sum rounded and cast to DECIMAL(10,2) before comparing).
+  Full `dbt build`: 15 models, 89 data tests, PASS=104. Marts are tables, staging and intermediate views.
 
 **Learned**
 - Watermark = the newest point already loaded. Reading it from the data itself (file names) keeps one
@@ -394,6 +399,12 @@
   raw month is missing, instead of silently dropping days.
 - DuckDB: DECIMAL / DECIMAL gives a DOUBLE. `SUM(ROUND(usd / rate, 2))` came out as 1733.5300000000004;
   cast the result back to DECIMAL.
+- DECIMAL * INTEGER stays exact in DuckDB but widens the type; cast back to the column type.
+- Reconcile facts by summing each on its own grain and comparing the sums, never by joining first.
+- Reconcile against raw, not only between the facts: both facts come from staging, so only raw shows
+  money lost or added in staging.
+- Hard-coded expected numbers in a test are an external reference on purpose; a test that computes
+  them from the model only compares the model with itself.
 - `dim_date` is generated, not derived from sales: a calendar from the invoices would have no row for a
   day without sales. `date_spine` takes an exclusive end date.
 - Weekday functions differ between warehouses (Sunday = 0 or 1, Snowflake's WEEK_START), so the ISO

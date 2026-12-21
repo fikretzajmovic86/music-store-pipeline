@@ -74,3 +74,41 @@ models:
         data_tests: [not_null]
       - name: total_eur
         data_tests: [not_null]
+
+  - name: fct_invoice_line
+    description: >
+      One row per invoice line (2,240). Customer and date come from the invoice
+      (many-to-one join, row count unchanged). amount_usd = unit price x quantity,
+      DECIMAL(10,2). No EUR on lines: EUR is only on fct_invoice.
+    data_tests:
+      - dbt_utils.equal_rowcount:
+          arguments:
+            compare_model: ref('stg_invoice_lines')
+    columns:
+      - name: invoice_line_id
+        data_tests: [unique, not_null]
+      - name: invoice_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('fct_invoice')
+                field: invoice_id
+      - name: track_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_track')
+                field: track_id
+      - name: customer_id
+        data_tests: [not_null]       # NULL = the line's invoice was not found
+      - name: invoice_date
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date_day
+      - name: amount_usd
+        data_tests: [not_null]
