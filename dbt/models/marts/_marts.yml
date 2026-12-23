@@ -86,9 +86,23 @@ models:
         description: "Key: one row per invoice."
         data_tests: [unique, not_null]
       - name: customer_id
-        description: "Customer of the invoice. The SCD2 version key (customer_key) is added in part D."
+        description: >
+          Customer of the invoice (natural key). Join to dim_customer on
+          customer_id AND is_current for current attributes; on customer_id
+          alone it fans out (one row per version). The facts carry no
+          customer_key yet: it comes with the "point-in-time join" stretch.
+        data_tests:
+          - not_null
+          # dim_customer has one row per VERSION, so customer_id repeats there.
+          # That does not matter: the test only looks for child values with NO
+          # match in the parent, and a value that matches twice is still matched.
+          # It checks "the customer exists in some version", not "is current".
+          - relationships:
+              arguments:
+                to: ref('dim_customer')
+                field: customer_id
       - name: invoice_date
-        description: "Date of the invoice (no time of day in the source)."
+        description: "Date of the invoice (no time of day in the source). Join to dim_date on date_day; the facts carry the date itself, not date_key."
         data_tests:
           - not_null
           - relationships:
@@ -97,6 +111,7 @@ models:
                 field: date_day
       - name: billing_country
         description: "Country written on the invoice at the time of sale. Used for 'revenue per country at the time of sale'."
+        data_tests: [not_null]
       - name: line_count
         description: "Number of invoice lines."
       - name: distinct_track_count
@@ -145,10 +160,15 @@ models:
                 to: ref('dim_track')
                 field: track_id
       - name: customer_id
-        description: "Customer of the invoice (from stg_invoices)."
-        data_tests: [not_null]       # NULL = the line's invoice was not found
+        description: "Customer of the invoice (from stg_invoices). Natural key, see fct_invoice.customer_id."
+        data_tests:
+          - not_null                 # NULL = the line's invoice was not found
+          - relationships:           # customer_id repeats per version in dim_customer: fine, see fct_invoice
+              arguments:
+                to: ref('dim_customer')
+                field: customer_id
       - name: invoice_date
-        description: "Date of the invoice (from stg_invoices)."
+        description: "Date of the invoice (from stg_invoices). Join to dim_date on date_day."
         data_tests:
           - not_null
           - relationships:

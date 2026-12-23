@@ -465,3 +465,32 @@
   Lesson: read `git diff` before every commit, and reopen a file after restoring it.
 
 **Tomorrow (Day 5, Tue 22 Dec)**
+- Review and merge the P3 pull request (a colleague, or a review from Claude).
+- Stretch P3, main task first: Spotify Tracks Dataset as a second source and entity matching
+  with Chinook tracks (about 10 h). Then the short options: point-in-time join, incremental model,
+  dbt unit test, `dim_employee`.
+
+## Day 5 (Wed 23 Dec 2026)
+
+**Goals**
+- [ ] P3 pull request: fix the review findings, merge
+- [ ] Stretch P3: start the Spotify task (second source and entity matching)
+
+**Done**
+- Review of the P3 pull request (by Claude): `dbt build` rebuilt from an empty database on another
+  machine, PASS=115 before and after the second load. Eight models broken on purpose on a copy: lost
+  line, wrong cent, fan-out and compensating errors are caught; a wrong or missing `customer_id` (both
+  facts) and an empty `billing_country` pass all 115 tests.
+- Fixed: `not_null` and `relationships` to `dim_customer` on `customer_id` (both facts), `not_null` on
+  `billing_country`. `dbt build` PASS=119; `design.md` now has "Design vs implementation" (facts carry
+  `customer_id` and `invoice_date`, not `customer_key` and `date_key`).
+
+**Learned**
+- Good tests on the money do not protect the links: break a model on purpose, column by column, to see
+  what no test watches.
+- `relationships` only looks for child values with no match, so a parent key that repeats (SCD2) is fine.
+  It proves the customer exists in some version, not that the join does not fan out.
+
+**Got stuck on**
+
+**Tomorrow (Day 6, Thu 24 Dec)**

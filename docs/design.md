@@ -1,6 +1,6 @@
 # Music store star schema: design
 
-Written before any dbt code (P3 part A, step 1), and before looking at the target design in the plan.
+Written before any dbt code (P3 part A, step 1), and before looking at the target design in the plan. Updated at the P3 merge where the code differs: see "Design vs implementation".
 
 ## Questions the model must answer
 
@@ -15,8 +15,8 @@ Two facts, because the questions need two different grains.
 
 | Fact | Grain (one row per ...) | Rows | Measures | Keys | Answers |
 |---|---|---|---|---|---|
-| `fct_invoice` | one invoice | 412 | `total_usd`, `total_eur`, `usd_per_eur`, `rate_date`, `line_count`, `distinct_track_count` | `invoice_id` (degenerate), `customer_key`, `date_key`, `billing_country` (degenerate) | 1, 2, 4 |
-| `fct_invoice_line` | one invoice line (one track on one invoice) | 2,240 | `unit_price_usd`, `quantity`, `amount_usd` | `invoice_line_id`, `invoice_id` (degenerate), `track_id`, `customer_key`, `date_key` | 3 |
+| `fct_invoice` | one invoice | 412 | `total_usd`, `total_eur`, `usd_per_eur`, `rate_date`, `line_count`, `distinct_track_count` | `invoice_id` (degenerate), `customer_id`, `invoice_date`, `billing_country` (degenerate) | 1, 2, 4 |
+| `fct_invoice_line` | one invoice line (one track on one invoice) | 2,240 | `unit_price_usd`, `quantity`, `amount_usd` | `invoice_line_id`, `invoice_id` (degenerate), `track_id`, `customer_id`, `invoice_date` | 3 |
 
 Extra columns on `fct_invoice`:
 - `rate_date`: the date of the rate that was actually used. It makes the as-of rule visible and testable: the plan expects 122 invoices where `rate_date <> invoice_date` (checked against the calendar: 122 invoices fall on a weekend or an ECB/TARGET holiday).
@@ -36,9 +36,9 @@ Money is `DECIMAL`, not `DOUBLE` (P1 lesson: 37.620000000000005).
 
 | Dimension | Grain (one row per ...) | Rows | Main attributes |
 |---|---|---|---|
-| `dim_customer` | one version of a customer (SCD type 2, part D); until part D, one row per customer | 59 now | `customer_key` (surrogate), `customer_id`, name, `city`, `country`, `valid_from`, `valid_to`, `is_current` |
+| `dim_customer` | one version of a customer (SCD type 2) | 59 after the first build, 61 after the simulated second load | `customer_key` (surrogate), `customer_id`, name, `city`, `country`, `valid_from`, `valid_to`, `is_current` |
 | `dim_track` | one track | 3,503 | `track_id` (natural key, no history), track name, `album_title`, `artist_name`, `genre_name`, `media_type_name` |
-| `dim_date` | one calendar day | 1,826 (2009-01-01 to 2013-12-31) | `date_key`, `date`, `year`, `month`, `month_start`, `quarter`, `day_of_week`, `is_weekend` |
+| `dim_date` | one calendar day | 1,826 (2009-01-01 to 2013-12-31) | `date_key`, `date_day`, `year`, `quarter`, `month`, `month_start`, `day_of_week_iso`, `is_weekend` |
 
 - Album, artist, genre and media type are flattened into `dim_track` (a star, not a snowflake). Every track has an album, genre and media type (checked: 0 NULLs), and artist comes through the album.
 - `dim_date` has every calendar day, not only days with sales, so a month with no sales would still show up as 0.
@@ -88,7 +88,7 @@ Cost: the join makes every (day, earlier rate) pair, about 1,826 x 1,303 / 2, ro
 
 Ties: `stg_rates` has one row per `rate_date` (tested `unique`), so `ORDER BY r.rate_date DESC` has no ties and the result is deterministic.
 
-Tests on `int_rates_daily`: `unique` and `not_null` on `date`; `usd_per_eur` and `rate_date` not NULL; `rate_date <= date`; `date - rate_date` between 0 and 4 days (the longest ECB gap is Easter, Thursday to Monday); row count equal to the calendar (1,826). The inner join drops a day that has no earlier rate at all, and the row count test catches that.
+Tests on `int_rates_daily`: `unique` and `not_null` on `date_day`; `usd_per_eur` and `rate_date` not NULL; `rate_date <= date_day`; `date_day - rate_date` between 0 and 4 days (the longest ECB gap is Easter, Thursday to Monday); row count equal to the calendar (1,826). The inner join drops a day that has no earlier rate at all, and the row count test catches that.
 - `fct_invoice` stores `usd_per_eur`, `rate_date` and `total_eur` as columns, filled at build time from `int_rates_daily` on the invoice date.
 
 Why a column in the fact and not a separate rate dimension: the rate is a fact about the sale (fixed at the moment of the sale, used together with the amount), not something we slice by. With the EUR amount in the fact, question 1 is a plain `SUM` with no extra join, and nobody can accidentally join on the wrong date or skip the as-of rule. A separate daily rate table still exists (`int_rates_daily`) for anyone who needs it.
@@ -108,10 +108,10 @@ What this means for the lines: **`fct_invoice_line` has no EUR amount.** None of
 A customer can move. "At the time of sale" means the country the customer had **on the invoice date**, not the country they have today.
 
 - If `dim_customer` only kept the current row (SCD type 1), a move would rewrite history: all of the customer's old sales would jump to the new country.
-- With SCD type 2 (part D), every change creates a new version with `valid_from` / `valid_to`, and the fact points to the version that was valid on the invoice date. But SCD2 only knows history from the moment the snapshot starts (see the limitation below): for the invoices from 2009 to 2013 it knows nothing.
+- With SCD type 2 (part D), every change creates a new version with `valid_from` / `valid_to`, and the fact would point to the version that was valid on the invoice date. But SCD2 only knows history from the moment the snapshot starts (see the limitation below): for the invoices from 2009 to 2013 it knows nothing.
 - **Decision: question 4 is answered with `fct_invoice.billing_country`.** `Invoice.BillingCountry` is written by the source system on the invoice at the moment of the sale and never changes afterwards. It is event-time data: it does not depend on when our pipeline started watching. In today's data it equals `Customer.Country` on all 412 invoices (checked: 0 differences).
 - Caveat: a billing country is not always where the customer lives (someone can pay with an address abroad). For "country at the time of sale" it is still the best evidence the data has.
-- `customer_key` (SCD2) is still used for customer attributes and for sales after the snapshot started; for those, `billing_country` and the SCD2 country can be compared as a data quality check.
+- `customer_key` (SCD2) is meant for customer attributes and for sales after the snapshot started; for those, `billing_country` and the SCD2 country can be compared as a data quality check. The facts do not carry it yet (see "Design vs implementation").
 
 ## What the model cannot answer
 
@@ -120,21 +120,35 @@ A customer can move. "At the time of sale" means the country the customer had **
 3. **Customer country at the time of sale from customer history (SCD2), for 2009-2013.** The dbt snapshot runs for the first time in December 2026, so the first version of every customer gets `valid_from` = December 2026. All invoices are from 2009 to 2013, before any version existed: the as-of join finds no version that was valid then. Falling back to the first version would give the customer's country as of December 2026, which is exactly the "current country" that question 4 tries to avoid. SCD2 records history only from the moment it starts; it cannot rebuild the past. (Setting the first `valid_from` to 1900-01-01 would hide this, but it would claim, without evidence, that the customer always lived there.) This is why question 4 uses `billing_country`.
 4. (bonus) **What customers actually paid in euros.** Every price is in USD. The EUR amounts are a conversion at the ECB reference rate, not the amount a European customer was charged.
 
+## Design vs implementation (state at the P3 merge)
+
+The first version of this design had the facts carry surrogate keys (`customer_key`, `date_key`). The code that was built carries natural keys instead. This is the actual state:
+
+| Fact column | Designed | Built | Join |
+|---|---|---|---|
+| customer | `customer_key` (version valid on the invoice date) | `customer_id` | `dim_customer` on `customer_id` **and** `is_current` |
+| date | `date_key` | `invoice_date` (DATE) | `dim_date` on `date_day` |
+
+- **`customer_key` is not in the facts yet.** `dim_customer` is SCD2 and has `customer_key` (surrogate per version, from `customer_id` + `dbt_valid_from`). But its history starts in December 2026, so a point-in-time join (`valid_from <= invoice_date and invoice_date < valid_to`) finds no version for the 2009-2013 invoices (limitation 3 above, in "What the model cannot answer"). The interval is half-open, not `BETWEEN`: a closed version's `valid_to` equals the next version's `valid_from`, so `BETWEEN` would match both versions at that instant. `customer_key` comes with the stretch "point-in-time join", which has to decide what an invoice from before the first snapshot points to.
+- **Until then, join on `customer_id` AND `is_current`.** On `customer_id` alone the join fans out, one row per version. After the simulated second load (two changed customers) that gives 426 rows and 2,405.84 USD instead of 412 and 2,328.60 (`scripts/check_second_load.sql`).
+- **`date_key` stays in `dim_date` only.** The facts carry the date itself. A DATE is readable, typed and portable to Snowflake, and joining on it needs no conversion. `date_key` (yyyymmdd) is there for tools that expect an integer key.
+- **Tests on the natural keys:** `not_null` and `relationships` from `customer_id` (both facts) to `dim_customer.customer_id`, and from `invoice_date` to `dim_date.date_day`; `not_null` on `billing_country`. `customer_id` repeats per version in `dim_customer`, which does not bother `relationships`: it only looks for child values with no match at all. It checks that the customer exists in some version, not that it is current.
+
 ## Diagram
 
 ```mermaid
 erDiagram
-    dim_date ||--o{ fct_invoice : "date_key"
-    dim_customer ||--o{ fct_invoice : "customer_key (version valid on invoice date)"
-    dim_date ||--o{ fct_invoice_line : "date_key"
-    dim_customer ||--o{ fct_invoice_line : "customer_key"
+    dim_date ||--o{ fct_invoice : "invoice_date = date_day"
+    dim_customer ||--o{ fct_invoice : "customer_id (+ is_current)"
+    dim_date ||--o{ fct_invoice_line : "invoice_date = date_day"
+    dim_customer ||--o{ fct_invoice_line : "customer_id (+ is_current)"
     dim_track ||--o{ fct_invoice_line : "track_id"
     int_rates_daily ||..o{ fct_invoice : "rate on or before invoice date (build time)"
 
     fct_invoice {
         int invoice_id "grain: one invoice"
-        int customer_key
-        int date_key
+        int customer_id
+        date invoice_date
         string billing_country
         decimal total_usd
         decimal usd_per_eur
@@ -147,18 +161,18 @@ erDiagram
         int invoice_line_id "grain: one invoice line"
         int invoice_id
         int track_id
-        int customer_key
-        int date_key
+        int customer_id
+        date invoice_date
         decimal unit_price_usd
         int quantity
         decimal amount_usd
     }
     dim_customer {
-        int customer_key "one version of a customer"
+        string customer_key "one version of a customer (surrogate)"
         int customer_id
         string country
-        date valid_from
-        date valid_to
+        timestamp valid_from
+        timestamp valid_to
         bool is_current
     }
     dim_track {
@@ -168,13 +182,13 @@ erDiagram
         string genre_name
     }
     dim_date {
-        int date_key "one calendar day"
-        date date
+        date date_day "one calendar day"
+        int date_key
         int year
         int month
     }
     int_rates_daily {
-        date date "one calendar day"
+        date date_day "one calendar day"
         decimal usd_per_eur
         date rate_date
     }

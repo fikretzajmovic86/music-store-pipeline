@@ -16,8 +16,19 @@
 -- its sum would print as 1733.5300000000004. CAST(... AS DECIMAL(10,2)) puts
 -- the money back into an exact type, the same rule as in staging.
 --
--- Customer: customer_id for now. The SCD2 version key (customer_key) is added
--- in part D. billing_country answers "country at the time of sale" (design).
+-- Keys (actual state, differs from the first design): the facts carry the
+-- natural keys customer_id and invoice_date, not customer_key and date_key.
+--   * customer_key: dim_customer is SCD2, but its history starts in December
+--     2026, so a point-in-time join (valid_from <= invoice_date and
+--     invoice_date < valid_to) finds no version for 2009-2013 invoices.
+--     Half-open, not BETWEEN: a closed version's valid_to equals the next
+--     version's valid_from, so BETWEEN would match both on that instant.
+--     customer_key comes with the "point-in-time join" stretch. Until then,
+--     join dim_customer on customer_id AND is_current (on customer_id alone
+--     it fans out).
+--   * invoice_date joins dim_date on date_day; dim_date.date_key exists for
+--     tools that want an integer key.
+-- billing_country answers "country at the time of sale" (design).
 
 with invoices as (
     select * from {{ ref('stg_invoices') }}
