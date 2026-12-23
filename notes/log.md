@@ -473,8 +473,8 @@
 ## Day 5 (Wed 23 Dec 2026)
 
 **Goals**
-- [ ] P3 pull request: fix the review findings, merge
-- [ ] Stretch P3: start the Spotify task (second source and entity matching)
+- [x] P3 pull request: fix the review findings, merge
+- [ ] Stretch P3: start the Spotify task (second source and entity matching): moved to Day 6
 
 **Done**
 - Review of the P3 pull request (by Claude): `dbt build` rebuilt from an empty database on another
@@ -484,6 +484,8 @@
 - Fixed: `not_null` and `relationships` to `dim_customer` on `customer_id` (both facts), `not_null` on
   `billing_country`. `dbt build` PASS=119; `design.md` now has "Design vs implementation" (facts carry
   `customer_id` and `invoice_date`, not `customer_key` and `date_key`).
+- P3 merged into `main` (PR #5). Week 2 checkpoint reached: build from zero, 61 customer versions after
+  the second load, seven answers written. Branch `p3-stretch` created.
 
 **Learned**
 - Good tests on the money do not protect the links: break a model on purpose, column by column, to see
@@ -494,3 +496,5 @@
 **Got stuck on**
 
 **Tomorrow (Day 6, Thu 24 Dec)**
+- Stretch P3, Spotify task: design first (normalization, dedup on the Spotify side, `match_method`,
+  tests), then code. Reference point: 297 of 3,503 tracks (8.5%).
