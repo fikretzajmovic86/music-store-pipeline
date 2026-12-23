@@ -474,7 +474,7 @@
 
 **Goals**
 - [x] P3 pull request: fix the review findings, merge
-- [ ] Stretch P3: start the Spotify task (second source and entity matching): moved to Day 6
+- [ ] Stretch P3: start the Spotify task: download, raw load, profile, design (code on Day 6)
 
 **Done**
 - Review of the P3 pull request (by Claude): `dbt build` rebuilt from an empty database on another
@@ -486,12 +486,21 @@
   `customer_id` and `invoice_date`, not `customer_key` and `date_key`).
 - P3 merged into `main` (PR #5). Week 2 checkpoint reached: build from zero, 61 customer versions after
   the second load, seven answers written. Branch `p3-stretch` created.
+- Spotify task, raw load and profile: `scripts/load_spotify.sql` (explicit types) and
+  `scripts/profile_spotify.sql`. 114,000 rows, 89,741 track ids, 114 genres with exactly 1,000 rows each
+  (all as in the plan). The text columns match an independent CSV reader on every row.
+  The plan's reference point reproduced: 297 of 3,503 tracks match on lower + trim + first artist.
 
 **Learned**
 - Good tests on the money do not protect the links: break a model on purpose, column by column, to see
   what no test watches.
 - `relationships` only looks for child values with no match, so a parent key that repeats (SCD2) is fine.
   It proves the customer exists in some version, not that the join does not fan out.
+- Grain of the Spotify file: one row per track per genre list, and not even that is unique: 450 rows are
+  exact copies (113,550 distinct track + genre). 16,299 track ids are in more than one genre, and for 720
+  the popularity differs between their rows. One row has no artist, album or track name.
+- Chinook has the same problem: 3,503 tracks, but only 3,345 distinct names per artist, so several
+  store tracks can point to one Spotify track.
 
 **Got stuck on**
 
