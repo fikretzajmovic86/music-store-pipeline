@@ -269,8 +269,8 @@
 - [x] Stretch P2: raw JSON to one Parquet file, compare sizes
 - [x] Stretch P2: second quote currency (GBP) without changing the file layout; what breaks downstream?
 - [x] Stretch P2: load step with Polars in lazy mode
-- [ ] Catch-up: "Fundamentals of Data Engineering" chapter 2
-- [ ] Peer review of PR #2 and #3 with a colleague, when they are ready
+- [x] Catch-up: "Fundamentals of Data Engineering" chapter 2
+- [x] Peer review of PR #3 (P2) by a colleague: approved
 
 **Decisions (P2 stretch: `--since-last`)**
 - The watermark is read from the file names in `data/raw/rates` (only exact `YYYY-MM.json`).
@@ -314,7 +314,79 @@
   DuckDB, transaction and checks shared with `load_rates.py` (`replace_and_check`).
   `scripts/compare_rates_loads.sql`: `EXCEPT ALL` in both directions = 0 rows, 1,327 rows each,
   same schema including `loaded_at` (TIMESTAMPTZ). polars, polars-runtime-32 and pyarrow pinned.
-- All P2 stretch tasks done.
+- All P2 stretch tasks done, merged with the `p2-stretch` pull request.
+- Catch-up: "Fundamentals of Data Engineering", chapter 2.
+- Peer review: a colleague reviewed PR #3 (P2) and approved it.
+- P3 started early (planned for Wed 23 Dec), branch `p3-star-schema`. Part A step 1: `docs/design.md`,
+  written before looking at the target. The five marts and their grain match the target. Differences:
+  `int_rates_daily` (one row per calendar day) instead of the plan's `int_invoice_rates` (one row per
+  invoice); no EUR on `fct_invoice_line`; question 4 answered with `billing_country`.
+- Design decisions after review: `int_rates_daily` in standard SQL (candidates + `ROW_NUMBER()`,
+  subquery instead of `QUALIFY`), because `ASOF JOIN` syntax differs on Snowflake (P4). No currency
+  filter in `stg_rates`: `accepted_values` on the source `raw.rates` instead, before the dedup.
+- P3 part A step 2: dbt-core 1.12.8 and dbt-duckdb 1.11.1 installed and pinned; dbt Core quickstart done.
+  dbt project and `profiles.yml` in `dbt/` (no secrets), `dbt debug`: all checks passed.
+- P3 part A steps 3 to 5: 10 sources with 22 tests (keys, `accepted_values` on base/quote), 10 staging
+  views (snake_case, `CAST` to DATE and DECIMAL), 2 singular tests on the raw rates.
+  `dbt build --select staging`: PASS=55. Checked in the database: stg_rates 1,303 rows (expected 1,303),
+  stg_invoices 412 (sum 2,328.60 as DECIMAL), stg_invoice_lines 2,240, stg_tracks 3,503, stg_customers 59.
+- P3 part B: `packages.yml` with dbt_utils 1.4.2 (`package-lock.yml` committed), `dim_date` with
+  `dbt_utils.date_spine`: 1,826 days (expected 1,826), 522 weekend days, every invoice date present.
+  `day_of_week_iso` checked against DuckDB's `isodow()` on all 1,826 days: 0 differences.
+- `dim_track`: 3,503 rows, LEFT JOINs to album, artist, genre and media type; `unique` + `equal_rowcount`
+  prove no track is added or lost, `not_null` on the four attributes. Natural key `track_id` (type 1),
+  `design.md` updated to match.
+- `int_rates_daily`: 1,826 days, candidates + `ROW_NUMBER()` (standard SQL). 2009-01-01 gets 2008-12-31
+  (1.3917), 2013-12-22 gets 2013-12-20 (1.3655). The oldest rate used is 4 days old, on every Easter
+  Monday (no rate on Good Friday and Easter Monday). Tests: `equal_rowcount` vs `dim_date`,
+  `rate_date <= date_day`, control values, rate at most 4 days old. `dim_date` count test now compares
+  with the calendar's own span instead of a fixed 1,826.
+  Preview against stg_invoices: 122 invoices with rate_date <> invoice date, 1,733.53 EUR when rounded
+  per invoice (both as expected).
+- `fct_invoice`: line counts aggregated before the join, `total_eur` = ROUND(usd / rate, 2) cast to
+  DECIMAL(10,2). Checked in the database, all as expected: 412 rows, 2,328.60 USD, 1,733.53 EUR
+  (DECIMAL), 122 invoices with an earlier rate; invoice 1 = 2008-12-31, 1.3917, 1.98 USD, 1.42 EUR;
+  invoice 412 = 2013-12-20, 1.3655, 1.99 USD, 1.46 EUR; euros per year 323.43, 362.16, 336.32,
+  371.79, 339.83. Tests: keys, `equal_rowcount`, `relationships` to `dim_date`, control totals,
+  every invoice equals the sum of its lines.
+- `fct_invoice_line`: 2,240 rows (412 invoices), customer and date from `stg_invoices` (many-to-one),
+  `amount_usd` DECIMAL(10,2), sum 2,328.60. Tests: key, `equal_rowcount`, `relationships` to
+  `fct_invoice`, `dim_track` and `dim_date`, reconciliation raw = fct_invoice = fct_invoice_line
+  (raw DOUBLE sum rounded and cast to DECIMAL(10,2) before comparing).
+  Full `dbt build`: 15 models, 89 data tests, PASS=104. Marts are tables, staging and intermediate views.
+- P3 step 12: P1 questions 4, 5 and 6 again over the marts, in `dbt/analyses/`. Same numbers as P1
+  (checked by running the compiled SQL): years 449.46 / 481.45 / 469.58 / 477.53 / 450.58; Iron Maiden
+  138.60 at the top; Rock 826.65 at the top. Q5 needs 1 join instead of 3, Q6 1 instead of 2; Q4 has one
+  join more (to `dim_date`). Part B done.
+- P3 step 17: dedup removed from `stg_rates` on purpose: `PASS=81 ERROR=1 SKIP=22`, only
+  `unique_stg_rates_rate_date` failed (24 rows), `int_rates_daily` and `fct_invoice` with their tests
+  skipped. Restored, `PASS=104`. Written up in `answers.md` (P3).
+- P3 step 16: `assert_every_invoice_has_a_rate.sql` starts from `stg_invoices`, so it also catches an
+  invoice missing from `fct_invoice` (which `not_null` cannot see) and says which invoice and why.
+  Step 18: a description on every mart and every mart column; `dbt docs generate` and `dbt docs serve`,
+  lineage graph read. Full build `PASS=105`. Part C done.
+- Lineage (`dbt ls --select <model>+`): `stg_invoices` and `stg_invoice_lines` stop the most models
+  (both facts and the three analyses); `dim_date` has the most tests depending on it (28). Matches the
+  experiment: `stg_rates` stopped only the rates branch, `fct_invoice_line` was still built.
+- P3 part D steps 19 and 20: snapshot `snap_customers` (YAML, strategy `check` with an explicit column
+  list, `hard_deletes: invalidate`) in schema `analytics_snapshots`; `dim_customer` on top with
+  `customer_key` = surrogate of (customer_id, dbt_valid_from), `valid_from`, `valid_to` (9999-12-31 for
+  the current version), `is_current`. Build `PASS=115`. Checked: 59 rows, 59 current, 59 customers,
+  every `valid_from` = the first snapshot run (21 Dec 2026). Customer 1 is Luís (with the accent).
+- P3 steps 21 and 22: `scripts/simulate_second_load.sql` (customer 1 to Porto, Portugal; customer 2 new
+  email; idempotent) and `scripts/check_second_load.sql`. All as expected: `dim_customer` 61 rows, 59
+  current, 59 customers; customer 1 = Brazil (closed) and Porto, Portugal (current); a third build with
+  no change still 61; `fct_invoice` joined to current customers 412 rows / 2,328.60; current country
+  Brazil 28 / 150.48, Portugal 21 / 116.86. The trap reproduced: join on customer_id alone gives 426 rows
+  / 2,405.84 (the 7 + 7 invoices of customers 1 and 2 counted twice; Brazil 35 / 190.10).
+  Tried on purpose: `load_chinook.sql` again after the simulation gives 63 rows (three versions for
+  customers 1 and 2): the snapshot cannot tell a reload from a real change.
+- P3 "done when" from an empty database: `load_chinook.sql`, `load_rates.py`, `dbt build` (PASS=115)
+  gives `dim_customer` 59 / 59 / 59; then `simulate_second_load.sql` and `dbt build` (PASS=115) give
+  61 / 59 / 59, customer 1 Brazil (closed) and Porto (current), 412 / 2,328.60 with current customers,
+  Brazil 28 / 150.48, Portugal 21 / 116.86, and the wrong join 426 / 2,405.84. The whole pipeline is
+  reproducible.
+- answers.md: all seven P3 questions answered. P3 core done.
 
 **Learned**
 - Watermark = the newest point already loaded. Reading it from the data itself (file names) keeps one
@@ -340,7 +412,85 @@
   proves two tables are equal row for row.
 - DuckDB reads a Polars DataFrame through Arrow (`con.register`), so `pyarrow` is a dependency.
 - Shared logic (transaction and checks) lives in one function used by both loads, not in two copies.
+- Grain follows the questions: invoice questions need an invoice fact, track questions a line fact.
+- Rounding is a design decision: per invoice to cents, then sum (1,733.53 EUR expected). Converting
+  and rounding each line does not add up to the invoice.
+- SCD2 records history only from the first snapshot run (December 2026); it cannot rebuild 2009-2013.
+  Event-time data written at the moment of the sale (`Invoice.BillingCountry`) answers "at the time of
+  sale" better than a dimension version.
+- dbt: `dbt_project.yml` configs apply only to models; a folder without models gives an "unused
+  configuration paths" warning. Run dbt from the project folder (profiles.yml and relative paths).
+- Generic test arguments go under `arguments:` in dbt 1.x now (e.g. `accepted_values`).
+- `stg_rates` dedup: `ROW_NUMBER() OVER (PARTITION BY date ORDER BY source_file)` keeps the row from
+  the date's own month file. A singular test proves the duplicate rows have the same rate, so the
+  choice cannot change a result; another proves a rate never has more than 4 decimals before the
+  `DECIMAL(10,4)` cast.
+- `dbt build` = run models and their tests in dependency order.
+- A flattened dimension: LEFT JOIN so a row never disappears silently, `not_null` so a missing attribute
+  is loud, `unique` + `equal_rowcount` against the base model so the row count is proven.
+- An assumption can be a test instead of a filter: "a rate is at most 4 days old" fails loudly when a
+  raw month is missing, instead of silently dropping days.
+- DuckDB: DECIMAL / DECIMAL gives a DOUBLE. `SUM(ROUND(usd / rate, 2))` came out as 1733.5300000000004;
+  cast the result back to DECIMAL.
+- DECIMAL * INTEGER stays exact in DuckDB but widens the type; cast back to the column type.
+- Reconcile facts by summing each on its own grain and comparing the sums, never by joining first.
+- Reconcile against raw, not only between the facts: both facts come from staging, so only raw shows
+  money lost or added in staging.
+- Hard-coded expected numbers in a test are an external reference on purpose; a test that computes
+  them from the model only compares the model with itself.
+- In a star schema, revenue by artist and by genre is the same query with a different `GROUP BY`
+  attribute; the fan-out risk moves out of every query into tested models.
+- A failing test makes dbt SKIP everything downstream. That protects tables (they keep the last good
+  build), not views: a view reads its inputs at query time, so bad staging spreads at once through
+  a chain of views and stops only at the first table.
+- Snapshot strategy `check` compares column values (no reliable `updated_at` in Chinook); an explicit
+  `check_cols` list decides what counts as a business change. A custom schema becomes
+  `<target_schema>_<custom>` (`analytics_snapshots`).
+- SCD2 validity is a half-open interval: `valid_from <= x and x < valid_to`. With `BETWEEN` (both ends
+  included) a moment equal to `valid_to` matches two versions and fans out.
+- A snapshot records every difference it sees: a reload of an old export looks like customers moving
+  back. History is only as true as the loads it watches.
+- After SCD2, join a fact to the current version (`is_current`) or to the version valid at the time;
+  a join on the natural key alone fans out by the number of versions.
+- `dbt show` adds its own LIMIT (default 5 rows), so a query with its own LIMIT fails; analyses are
+  compiled by dbt (`ref()` works) but never built.
+- `dim_date` is generated, not derived from sales: a calendar from the invoices would have no row for a
+  day without sales. `date_spine` takes an exclusive end date.
+- Weekday functions differ between warehouses (Sunday = 0 or 1, Snowflake's WEEK_START), so the ISO
+  weekday is counted from a known Monday with `dbt.datediff` and `mod`.
+
+**Got stuck on**
+- `docs/design.md` was saved over with the first draft (a stale VS Code tab), 62 lines of reviewed
+  decisions gone. Found in `git diff` before committing, restored with `git restore docs/design.md`.
+  Lesson: read `git diff` before every commit, and reopen a file after restoring it.
+
+**Tomorrow (Day 5, Tue 22 Dec)**
+- Review and merge the P3 pull request (a colleague, or a review from Claude).
+- Stretch P3, main task first: Spotify Tracks Dataset as a second source and entity matching
+  with Chinook tracks (about 10 h). Then the short options: point-in-time join, incremental model,
+  dbt unit test, `dim_employee`.
+
+## Day 5 (Wed 23 Dec 2026)
+
+**Goals**
+- [ ] P3 pull request: fix the review findings, merge
+- [ ] Stretch P3: start the Spotify task (second source and entity matching)
+
+**Done**
+- Review of the P3 pull request (by Claude): `dbt build` rebuilt from an empty database on another
+  machine, PASS=115 before and after the second load. Eight models broken on purpose on a copy: lost
+  line, wrong cent, fan-out and compensating errors are caught; a wrong or missing `customer_id` (both
+  facts) and an empty `billing_country` pass all 115 tests.
+- Fixed: `not_null` and `relationships` to `dim_customer` on `customer_id` (both facts), `not_null` on
+  `billing_country`. `dbt build` PASS=119; `design.md` now has "Design vs implementation" (facts carry
+  `customer_id` and `invoice_date`, not `customer_key` and `date_key`).
+
+**Learned**
+- Good tests on the money do not protect the links: break a model on purpose, column by column, to see
+  what no test watches.
+- `relationships` only looks for child values with no match, so a parent key that repeats (SCD2) is fine.
+  It proves the customer exists in some version, not that the join does not fan out.
 
 **Got stuck on**
 
-**Tomorrow (Day 5, Tue 22 Dec)**
+**Tomorrow (Day 6, Thu 24 Dec)**

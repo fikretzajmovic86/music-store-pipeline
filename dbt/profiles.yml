@@ -1,0 +1,11 @@
+# dbt connection profile, kept in the repo (dbt looks in the current folder
+# before ~/.dbt/). No secrets: DuckDB is a local file.
+
+music_store:                # same name as `profile:` in dbt_project.yml
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: ../data/music.duckdb   # relative to dbt/, where dbt is run
+      schema: analytics            # schema for the models; raw stays in `raw`
+      threads: 4

@@ -213,3 +213,100 @@ an application database), and appending records one by one.
    - A `unique` test on `date` catches the second case, not the first. The first is caught only by a
      `quote = 'USD'` filter in staging or a test on the currency (`accepted_values`).
 
+## P3: Star schema with dbt
+
+### 1. State the grain of each of your five mart tables in one sentence each.
+- `fct_invoice`: one row per invoice (412).
+- `fct_invoice_line`: one row per invoice line, i.e. one track sold on one invoice (2,240).
+- `dim_customer`: one row per version of a customer, with exactly one current version per customer
+  (59, then 61 after the second load).
+- `dim_track`: one row per track (3,503), with album, artist, genre and media type flattened in.
+- `dim_date`: one row per calendar day from 2009-01-01 to 2013-12-31 (1,826).
+
+### 2. Why does fct_invoice have no track column?
+An invoice has several tracks. A track column would change the grain to the line: `total_usd` would
+repeat once per line and its sum would be 20,848.62 instead of 2,328.60. Track questions go through
+`fct_invoice_line`. `fct_invoice` only holds aggregates of the lines (`line_count`,
+`distinct_track_count`), computed before the join.
+
+### 3. Why is dim_date generated and not derived from the invoices?
+- A calendar from the invoices has no day without sales, so a report per day or month would silently
+  skip the zeros.
+- `int_rates_daily` needs every day, weekends included.
+- A generated calendar does not depend on the facts, so a `relationships` test against it and a
+  no-gaps test mean something.
+
+### 4. What is the difference between source() and ref(), and what does dbt do with them?
+- `source()` points to a table dbt does not build (loaders fill it). It is declared in `_sources.yml`
+  and can have tests.
+- `ref()` points to a dbt model or snapshot.
+- At compile time dbt replaces both with the full name for the current target (e.g.
+  `analytics_snapshots.snap_customers`) and builds the DAG from them: build order, lineage,
+  selectors, and skipping downstream when a test fails. A table name written by hand is not seen as
+  a dependency.
+
+### 5. Why are staging models views and marts tables? When would that be a bad choice?
+- Staging is a thin layer: a view is cheap, duplicates no data and is always fresh.
+- Marts are heavier and read often: a table is cheaper per query and keeps the last good state
+  (step 17).
+- The price: bad data passes at once through a chain of views, up to the first table.
+- A bad choice for staging: expensive logic read by many models, a warehouse like Snowflake where
+  every query uses compute, or when a "firewall" is needed between layers.
+- A bad choice for marts: very large data (then incremental models), or when users need fresher data
+  than the last build.
+
+### 6. Which of your tests would catch a fan-out? Which would catch a missing exchange rate?
+Fan-out: `equal_rowcount` on both facts, `unique` on `invoice_id`, `assert_fct_invoice_control_totals`,
+`assert_facts_reconcile` and `assert_fct_invoice_lines_add_up`. The SCD2 fan-out from step 21 is in a
+query, not in a model, so no model test catches it; `scripts/check_second_load.sql` shows it.
+
+Missing exchange rate:
+- A day with no earlier rate at all drops out of `int_rates_daily`, so `equal_rowcount` against
+  `dim_date` fails.
+- An invoice that gets NULL fails `not_null` and `assert_every_invoice_has_a_rate`.
+- A gap in the middle (a lost month) is filled silently with an older rate by the as-of rule. Only
+  `assert_rate_at_most_4_days_old` catches it.
+- One lost business day is not visible, because it looks like an ECB holiday.
+
+### 7. Popularity of a track changes every day. Why would it be wrong to store it as a type 2 attribute of dim_track? Where would you store it?
+- It changes every day, so type 2 would add a new version of every track on every build (3,503 rows
+  a day, about 1.3 million a year). The dimension would grow like a fact table, and every join would
+  need version logic or would fan out.
+- Popularity is a measurement, not a description of the track. It belongs in a periodic fact table,
+  `fct_track_popularity_daily` (grain: track x day).
+- If only today's value is needed, it can be a type 1 column in `dim_track`, without history.
+
+### A test seen failing on purpose (step 17)
+Broken on purpose: the dedup filter in `stg_rates` (`where rn = 1`) commented out, then `dbt build`.
+
+Prediction, written before the run: `unique` on `stg_rates.rate_date` fails with 24 rows; dbt skips
+everything downstream (`int_rates_daily`, `fct_invoice` and their tests); `fct_invoice_line` is still
+built, because it does not depend on the rates.
+
+Result (21 Dec 2026, 14:39): `PASS=81 ERROR=1 SKIP=22`. The only failing test was
+`unique_stg_rates_rate_date`: "Got 24 results, configured to fail if != 0". Skipped: the model
+`int_rates_daily` and its 7 tests, the model `fct_invoice` and its 10 tests, `assert_facts_reconcile`,
+and the `relationships` test from `fct_invoice_line` to `fct_invoice`. `fct_invoice_line` was built.
+The prediction was right.
+
+What SKIP means: dbt does not build models downstream of a failing test, so the bad staging data does
+not spread into the marts; `fct_invoice`, a table, keeps its last good content. Repaired with
+`git restore` and `dbt build`: `PASS=104` again.
+
+What would have been silent without the test: today the numbers would stay right, because the
+`ROW_NUMBER` in `int_rates_daily` picks one row per day and the duplicate rows carry the same rate.
+That is luck in the design, not a guarantee. With different rates the choice would be arbitrary
+(caught by `assert_duplicate_rate_dates_agree`), and a direct join on the date would fan out
+(caught by the `unique` test at the source of the problem).
+
+SKIP protects tables, not views. During the broken build `stg_rates` was rebuilt without the dedup
+before its test failed, so it returned 1,327 rows with duplicates. `int_rates_daily` was "skipped",
+but a view stores no data: it read the broken `stg_rates` at once. It still returned 1,826 correct
+rows, only because its `ROW_NUMBER` swallows duplicates with the same rate: luck, not protection.
+So my first claim ("bad staging does not spread into the marts") was not quite right: bad staging
+spreads at once through a chain of views, whatever dbt skips. It stops only at the first table,
+here `fct_invoice`, which kept the content of the last good build. A failing test only prevents the
+next table from being rebuilt. If `int_rates_daily` were a table, the skip would have frozen it at
+its last good state and the bad staging would have stopped there. The trade-off: a view is always
+fresh, also when it is wrong; a table keeps the last good state, also when it is stale.
+

@@ -1,0 +1,46 @@
+version: 2
+
+models:
+  - name: stg_artists
+    columns:
+      - name: artist_id
+        data_tests: [unique, not_null]
+  - name: stg_albums
+    columns:
+      - name: album_id
+        data_tests: [unique, not_null]
+  - name: stg_genres
+    columns:
+      - name: genre_id
+        data_tests: [unique, not_null]
+  - name: stg_media_types
+    columns:
+      - name: media_type_id
+        data_tests: [unique, not_null]
+  - name: stg_tracks
+    columns:
+      - name: track_id
+        data_tests: [unique, not_null]
+  - name: stg_employees
+    columns:
+      - name: employee_id
+        data_tests: [unique, not_null]
+  - name: stg_customers
+    columns:
+      - name: customer_id
+        data_tests: [unique, not_null]
+  - name: stg_invoices
+    columns:
+      - name: invoice_id
+        data_tests: [unique, not_null]
+  - name: stg_invoice_lines
+    columns:
+      - name: invoice_line_id
+        data_tests: [unique, not_null]
+  - name: stg_rates
+    description: "One row per published ECB rate date. Duplicated dates between monthly files removed."
+    columns:
+      - name: rate_date
+        data_tests: [unique, not_null]
+      - name: usd_per_eur
+        data_tests: [not_null]
