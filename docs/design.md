@@ -290,7 +290,9 @@ Duration is not used to choose between releases. It is used only afterwards, to 
 - `is_matched`;
 - `match_method`;
 - `duration_diff_ms`;
-- `rejected_reason`.
+- `rejected_reason`;
+- `chinook_is_live` and `spotify_is_live` (gate 2, macro `is_live_text`, the same word list on both sides);
+- `name_key_normalized` (the Chinook key, tested to never be `''`).
 
 | `match_method` | Meaning | Tracks |
 |---|---|---|
@@ -355,10 +357,13 @@ Album title is not used as a general second signal (only 83 of the 354 duration-
 - **`dim_track_spotify`**: 3,503 rows, `int_track_matched` joined to `int_spotify_tracks` for the Spotify attributes. They are NULL when `is_matched = false`.
 - Several Chinook tracks may share one Spotify track (8 Spotify tracks among the 328 accepted matches). Grain stays per Chinook track, and money is never joined through it, so this cannot fan out revenue.
 - **Tests:**
-  - `int_track_matched.track_id` unique, and `equal_rowcount` with `dim_track` (3,503).
+  - `int_track_matched.track_id` unique, and `equal_rowcount` with `stg_tracks` (3,503). `stg_tracks`, not `dim_track`: an intermediate model does not depend on a mart, so the Chinook side is built from the staging models.
   - `spotify_track_id` has a relationship to `int_spotify_tracks` where it is not NULL.
   - `match_method` is `accepted_values` (`exact`, `normalized`) and is NULL exactly when `is_matched = false`.
+  - **Every method is used:** a singular test fails when `exact` or `normalized` has no row. `accepted_values` only forbids other values, so it passes when one disappears. With the method order reversed, all 242 exact matches become normalized, and only this test fails.
+  - **The gates, checked on the result:** for every row with `is_matched = true`, `duration_diff_ms <= 10,000` and `chinook_is_live = spotify_is_live` (two `expression_is_true`, written as `not is_matched or coalesce(..., false)` so that unmatched rows with NULLs pass and a NULL on an accepted row fails). With the duration gate removed from the model, 42 rows fail; with the live gate removed, 26. The rate band does not see either (370 and 354 accepted, inside 260 to 400).
   - No empty key on either side.
+  - `int_spotify_track_artists.artist_name` never contains `;`. A split on the wrong separator (`,`) passes every other test; this one fails with 22,615 rows.
   - **Match rate, measured twice.** 100% is impossible here: Chinook also holds TV episodes (Lost, The Office, Battlestar Galactica), classical music and other tracks that Spotify's 114,000 rows do not have. The gates of point 5 also hide join errors. If both keys became constant, every track would match by name, but only 148 (4%) would pass the duration gate. If the join were always true and gave every track the same Spotify track, between 0 and 385 would pass, depending on that track's duration (median 201), which can fall inside a plausible range. So the rate is measured both before and after the gates:
     - **name match rate** = `is_matched OR rejected_reason IS NOT NULL` (today 434 of 3,503). This is the one that shows a broken key or join.
     - **accepted rate** = `is_matched` (today 328).

@@ -536,12 +536,22 @@
 - Code, part 2 (dedup): `int_spotify_tracks` 89,741 rows, `int_spotify_track_artists` 123,424,
   `int_spotify_lookup` 222,108 (111,344 exact + 110,764 normalized). Full `dbt build` PASS=144.
 - Models broken on purpose on a copy (by Claude): two rows per key, wrong grain and a missing `NULLIF`
-  each fail the right test. Splitting `artists` on "," instead of ";" passes everything: test missing.
+  each fail the right test. Splitting `artists` on "," instead of ";" passes everything: test added
+  (`artist_name` never contains ";").
+- Code, part 3: `int_track_matched`, one row per Chinook track: 242 exact + 86 normalized accepted,
+  80 rejected by duration, 26 by live mismatch, 3,069 without a name match = 3,503. Match rate test on
+  both rates, plus a warning band. Full `dbt build` PASS=159.
+- `int_track_matched` broken on purpose, seven ways (by Claude): join always true, INNER JOIN and a wrong
+  duration unit fail; a join without the artist gives a warning. Duration gate off, live gate off and
+  method order reversed passed every test, so three tests were added; each now fails the right one
+  (42 rows, 26 rows, `exact` missing). Full `dbt build` PASS=162.
 
 **Learned**
 - A 100% match rate is a sign of a broken join: `ROW_NUMBER() = 1` hides the fan-out, so the row count
   and the `unique` test stay green.
 - A later filter can hide that sign. With constant keys every track matches by name (3,503), but after
   the duration rule only 148 are left (4%), so a 0% / 100% test on the final result stays green.
+- Seen on the real model: with a join that is always true, 290 tracks are accepted, inside the expected
+  band (260 to 400). Only the name match rate (3,503 of 3,503) shows the error.
 
 **Got stuck on**
