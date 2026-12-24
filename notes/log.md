@@ -529,6 +529,8 @@
 - Both findings are in the design: a second gate rejects a pair when only one side is live (26 pairs), so
   328 of 3,503 are accepted (242 exact + 86 normalized, 9.4%), and the match rate is measured before and
   after the gates. Numbers reproduced independently.
+- Code, part 1: source `spotify_tracks`, `stg_spotify_tracks` (114,000 rows, 89,741 ids), macros
+  `track_name_key` and `artist_key`, and 19 name checks in `analyses/check_name_keys.sql`, all ok.
 
 **Learned**
 - A 100% match rate is a sign of a broken join: `ROW_NUMBER() = 1` hides the fan-out, so the row count
