@@ -22,3 +22,79 @@ models:
       - name: usd_per_eur
         description: "USD per 1 EUR, DECIMAL(10,4). EUR amount = USD amount / usd_per_eur."
         data_tests: [not_null]
+
+  - name: int_spotify_tracks
+    description: >
+      One row per Spotify track (89,741), from stg_spotify_tracks (114,000:
+      one row per track and genre, plus 450 exact copies). Descriptive columns
+      are taken once (they are identical within an id, see
+      assert_spotify_descriptive_columns_constant); popularity = max over the
+      track's rows, popularity_min shows the spread (720 tracks differ).
+    data_tests:
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "popularity_min <= popularity"
+    columns:
+      - name: spotify_track_id
+        data_tests: [unique, not_null]
+      - name: genre_count
+        description: "Number of genres the track was collected under (1 to 9)."
+
+  - name: int_spotify_track_artists
+    description: >
+      One row per (Spotify track, artist): artists split on ';' (123,424 rows
+      from 89,740 tracks; the track without artists gives no row). Carries the
+      match keys, built with the macros track_name_key and artist_key, the
+      same ones Chinook uses.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [spotify_track_id, artist_key]
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [spotify_track_id, artist_position]
+    columns:
+      - name: spotify_track_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('int_spotify_tracks')
+                field: spotify_track_id
+      - name: artist_key
+        data_tests: [not_null]
+      - name: name_key_normalized
+        description: "track_name_key(track_name). NULL when the name normalizes to '' (never '')."
+        data_tests:
+          - dbt_utils.expression_is_true:
+              arguments:
+                expression: "<> ''"
+
+  - name: int_spotify_lookup
+    description: >
+      One row per (match_method, name_key, artist_key): the single Spotify
+      track a Chinook track with that name and artist is matched to. Chosen
+      by: no removed version suffix first, then higher popularity, then
+      smaller spotify_track_id. release_count = number of candidates.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [match_method, name_key, artist_key]
+    columns:
+      - name: match_method
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["exact", "normalized"]
+      - name: name_key
+        data_tests: [not_null]
+      - name: artist_key
+        data_tests: [not_null]
+      - name: spotify_track_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('int_spotify_tracks')
+                field: spotify_track_id

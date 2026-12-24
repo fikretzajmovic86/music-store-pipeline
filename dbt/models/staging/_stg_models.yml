@@ -44,3 +44,18 @@ models:
         data_tests: [unique, not_null]
       - name: usd_per_eur
         data_tests: [not_null]
+  - name: stg_spotify_tracks
+    description: >
+      raw.spotify_tracks renamed and typed, column00 dropped. Same number of
+      rows as the source (114,000): no dedup here, that happens in the
+      intermediate layer (design: Track matching, point 2).
+    data_tests:
+      - dbt_utils.equal_rowcount:
+          arguments:
+            compare_model: source('raw', 'spotify_tracks')
+    columns:
+      - name: spotify_track_id
+        description: >
+          Spotify's track id. NOT unique here: it repeats once per genre the
+          track was collected under, and 450 rows are exact copies.
+        data_tests: [not_null]

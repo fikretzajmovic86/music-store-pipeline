@@ -3,6 +3,7 @@ version: 2
 # Raw tables, loaded by Python scripts outside dbt:
 #   Chinook (9 tables) from data/Chinook_Sqlite.sqlite (P1 load script)
 #   rates from data/raw/rates/*.json (scripts/load_rates.py, P2)
+#   spotify_tracks from data/raw/spotify/dataset.csv (scripts/load_spotify.sql, P3 stretch)
 # dbt models read them only through source('raw', '<table>').
 
 sources:
@@ -87,4 +88,19 @@ sources:
             data_tests: [not_null]
           - name: rate
             description: "USD per 1 EUR."
+            data_tests: [not_null]
+
+      - name: spotify_tracks
+        description: >
+          Spotify tracks dataset (Hugging Face, maharshipandya/spotify-tracks-dataset),
+          114,000 rows: 1,000 tracks for each of 114 genres. NO natural key:
+          a track_id repeats once per genre it was collected under (16,641 ids,
+          up to 9 times), and 450 rows are exact copies of another row, so not
+          even (track_id, track_genre) is unique. column00 is the row index of
+          the pandas export. One row (index 65900) has no artists, album_name
+          or track_name.
+        columns:
+          - name: track_id
+            data_tests: [not_null]
+          - name: track_genre
             data_tests: [not_null]

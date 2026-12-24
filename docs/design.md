@@ -218,7 +218,17 @@ Names side by side, for artists that are in both sources:
 | Iron Maiden | 01 - Prowler | (not in Spotify) | Chinook has track numbers in the name |
 | Santana | Smooth | Smooth (feat. Rob Thomas) | featured artist in the title |
 
-**Which suffixes are removed.** Only words that name the same recording are removed: `remaster`, `remastered`, `mono`, `stereo`. They are matched as whole words, and only after " - ". Every word that names another recording stays in the name: `live`, `ao vivo`, `session`, `edit`, `version` (as in "Single Version"), `mix`, `remix`, `outtake`, `b-side`. Apart from remaster, only 7 pairs depended on these words:
+**Which suffixes are removed.** The suffix is the text after the **last** " - ", so "Song - Part 2 - Remastered" keeps "song - part 2". It is removed only when both hold:
+- it contains a word that names the same recording: `remaster`, `remastered`, `mono`, `stereo`;
+- it contains **no** word that names another recording: `live`, `ao vivo`, `en vivo`, `session(s)`, `edit`, `version`, `mix`, `remix`, `outtake`, `b-side`, `demo`, `acoustic`, `unplugged`, `instrumental`.
+
+The second condition matters because one suffix can name both. "Ruby Tuesday - Live / Remastered 2009" is a remastered **live** recording, and "Nightwish - Demo, Remastered" is a remastered demo. An earlier version of the macro removed everything after " - " as soon as "remaster" appeared anywhere. That turned these names into "ruby tuesday" and "nightwish", the keys of the studio recordings. 63 Spotify names were affected, 25 of them live; none of the 434 name matches changed. Both names are now cases in `check_name_keys`. RE2, DuckDB's regex engine, has no lookahead, so "remove unless it contains" is a `CASE WHEN` with `regexp_matches`, not a single `regexp_replace`.
+
+**Precedence for "Mono Version" and "Stereo Mix".** `version` and `mix` are on the keep list, but these two suffixes name the same recording. The phrases `mono|stereo|remaster|remastered` + `version|mix` count as one same-recording phrase and are taken out of the suffix **before** the keep-word check:
+- removed: "Mono Version", "Stereo Mix", "2009 Remastered Version";
+- kept: "Single Version; 2019 Remaster", "Stereo Remix" (`remix` is not part of the phrase), "Alternate Mix; 2006 Remaster".
+
+Apart from remaster, only 7 pairs depended on these words:
 
 | Pair | Duration difference | Decision |
 |---|---|---|
@@ -236,7 +246,7 @@ Rules, in the order they run, each with a case it fixes and a case where it goes
 | `lower` + `trim` (the "exact" method) | "Us And Them" = "Us and Them" | nothing found; it only removes differences that carry no meaning |
 | `º` and `°` to `o` (`translate`) | "1º De Julho" = "1° De Julho" | nothing found; neither sign is punctuation, so the punctuation rule does not catch them |
 | Remove accents (`strip_accents`) | "O Amor Nao Sabe Esperar" (Chinook) = "O Amor Não Sabe Esperar" (Spotify) | an accent can be the only difference between two words, e.g. Portuguese "é" (is) and "e" (and). Not seen within one artist here. It also removes Japanese voicing marks: "ながれ星" becomes "なかれ星". Gain: 5 tracks |
-| Remove ` - ...` when it contains `remaster(ed)`, `mono` or `stereo` | "Black Dog - Remaster" = "Black Dog" | same name, different recording: "Stairway To Heaven" from the live album *The Song Remains The Same* (657,293 ms) matches the studio remaster (482,830 ms). Point 5 rejects it. Removing everything after " - " would be much worse: "Olodum - Alegria Geral" would become "olodum", the artist's name |
+| Remove the last ` - ...` suffix when it contains `remaster(ed)`, `mono` or `stereo` and no keep word | "Black Dog - Remaster" = "Black Dog" | same name, different recording: "Stairway To Heaven" from the live album *The Song Remains The Same* (657,293 ms) matches the studio remaster (482,830 ms). Point 5 rejects it. Removing everything after " - " would be much worse: "Olodum - Alegria Geral" would become "olodum", the artist's name |
 | Keep every other suffix (live, session, edit, ...) | "Pais E Filhos" (studio) does not match "Pais e Filhos - Ao Vivo" | Chinook live albums name their tracks without a suffix, so a Chinook live track still matches the studio version. Point 5 catches that. The rule only looks at the suffix after " - ", so "Show Me How to Live" is safe |
 | Remove `(feat. ...)` and ` - feat. ...` | "Smooth" = "Smooth (feat. Rob Thomas)" | a "feat." version can be another recording: "Boulevard of Broken Dreams (feat. ... The American Idiot Broadway Company)" is the Broadway cast. Here Green Day's studio track also exists and wins the dedup (point 2), but for a song with only a cast version the match would be wrong. Point 5 is the safety net |
 | Remove a single digit in parentheses glued to the end, `\(\d\)$` | "Communication Breakdown(2)" = "Communication Breakdown" | a wider rule `\(\d+\)` would cut a year: "Mensagen De Amor (2000)" |
@@ -259,13 +269,13 @@ Staging does not change the number of rows. `stg_spotify_tracks` keeps all 114,0
 
 1. **`int_spotify_tracks`**: one row per `track_id` (89,741). The descriptive columns are identical within a `track_id` (checked; a singular test keeps it true). `popularity` = max over the track's rows, because it differs for 720 tracks.
 2. **`int_spotify_track_artists`**: one row per (`track_id`, artist), from `artists` split on `;` (123,424 rows). The keys are computed here with the macros.
-3. **`int_spotify_lookup`**: one row per (method, name key, artist key), chosen with `ROW_NUMBER()` in this order:
+3. **`int_spotify_lookup`**: one row per (method, name key, artist key), 222,108 rows (111,344 exact + 110,764 normalized keys), chosen with `ROW_NUMBER()` in this order:
    1. without a removed suffix (remaster, mono, stereo) before with one, so the original title wins;
    2. higher `popularity` first;
    3. smaller `track_id` first.
 
 Why `popularity` alone is not enough:
-- **Ties.** Of 7,170 normalized keys with more than one release, 1,415 have two or more releases with the same top popularity. Without the last rule the pick would be random, and could differ between two runs.
+- **Ties.** Of 7,163 normalized keys with more than one release, 1,417 have two or more releases with the same top popularity. Without the last rule the pick would be random, and could differ between two runs.
 - **It is not a stable value.** It differs within one `track_id` (720 tracks), and a new export of the file will move it. A choice that depends only on popularity can change with every refresh.
 - **It measures a release, not a recording.** "Eddie" by Red Hot Chili Peppers has 71 as a single, 66 on the album and 0 on a compilation.
 

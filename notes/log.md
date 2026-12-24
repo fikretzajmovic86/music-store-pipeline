@@ -531,6 +531,12 @@
   after the gates. Numbers reproduced independently.
 - Code, part 1: source `spotify_tracks`, `stg_spotify_tracks` (114,000 rows, 89,741 ids), macros
   `track_name_key` and `artist_key`, and 19 name checks in `analyses/check_name_keys.sql`, all ok.
+- Suffix rule fixed: "Ruby Tuesday - Live / Remastered 2009" had the key of the studio track. The suffix
+  now stays when it also has a word such as live, demo or edit. 27 name checks, all ok; still 299 / 434.
+- Code, part 2 (dedup): `int_spotify_tracks` 89,741 rows, `int_spotify_track_artists` 123,424,
+  `int_spotify_lookup` 222,108 (111,344 exact + 110,764 normalized). Full `dbt build` PASS=144.
+- Models broken on purpose on a copy (by Claude): two rows per key, wrong grain and a missing `NULLIF`
+  each fail the right test. Splitting `artists` on "," instead of ";" passes everything: test missing.
 
 **Learned**
 - A 100% match rate is a sign of a broken join: `ROW_NUMBER() = 1` hides the fan-out, so the row count
