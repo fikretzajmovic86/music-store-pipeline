@@ -193,3 +193,170 @@ erDiagram
         date rate_date
     }
 ```
+
+## Track matching (P3 stretch: Spotify, draft before code)
+
+**Goal: give each Chinook track the Spotify attributes of the same recording**, where one exists. The attributes are popularity and the audio features (tempo, energy, liveness, ...). The grain of `dim_track` (one row per Chinook track) does not change.
+
+Why "same recording" and not "same song": the attributes describe a recording. A 26-minute live "Dazed And Confused" does not have the tempo, liveness or popularity of the 6-minute studio remaster. A match to another recording of the song would put wrong numbers on the track. The plan prefers a smaller correct number to a larger wrong one, so a name match is **not** a match when the duration does not fit, or when only one side comes from a live release (point 5). All numbers below were checked on the data.
+
+### 1. Normalization
+
+Names side by side, for artists that are in both sources:
+
+| Artist | Chinook | Spotify | Difference |
+|---|---|---|---|
+| Pink Floyd | Us And Them | Us and Them | case |
+| Led Zeppelin | Stairway To Heaven | Stairway to Heaven - Remaster | case, remaster suffix |
+| Led Zeppelin | Dazed And Confused | Dazed and Confused - 1990 Remaster | case, suffix with year |
+| Led Zeppelin | Rock & Roll | Rock and Roll - Remaster | `&` vs `and`, suffix |
+| Led Zeppelin | Communication Breakdown(2), Communication Breakdown(3) | (not in Spotify) | Chinook numbers repeated titles |
+| Nirvana | Smells Like Teen Spirit | Smells Like Teen Spirit / Smells Like Teen Spirit - Remastered 2021 | two Spotify releases |
+| Nirvana | Been A Son | Been A Son - BBC Mark Goodier Session | a session: another recording |
+| Legião Urbana | 1º De Julho | 1° De Julho | ordinal sign vs degree sign |
+| Legião Urbana | Pais E Filhos | Pais e Filhos - Ao Vivo | case, live: another recording |
+| Iron Maiden | 01 - Prowler | (not in Spotify) | Chinook has track numbers in the name |
+| Santana | Smooth | Smooth (feat. Rob Thomas) | featured artist in the title |
+
+**Which suffixes are removed.** Only words that name the same recording are removed: `remaster`, `remastered`, `mono`, `stereo`. They are matched as whole words, and only after " - ". Every word that names another recording stays in the name: `live`, `ao vivo`, `session`, `edit`, `version` (as in "Single Version"), `mix`, `remix`, `outtake`, `b-side`. Apart from remaster, only 7 pairs depended on these words:
+
+| Pair | Duration difference | Decision |
+|---|---|---|
+| Rolling Stones and The Who, "Mono Version" / "Stereo Version" (4 pairs) | about 1 s | **removed**: the same recording in another mix |
+| Nirvana, "Been A Son - BBC ... Session" | 12 s | kept: a radio session is another recording |
+| The Who, "The Seeker - Edit" | 14 s | kept: an edit is a shortened recording |
+| Antônio Carlos Jobim, "Corcovado (Quiet Nights Of Quiet Stars)", Single Version | 66 s | kept: another recording |
+
+That is 3 matches fewer than with the long list (138 to 135 normalized), all three different recordings.
+
+Rules, in the order they run, each with a case it fixes and a case where it goes wrong:
+
+| Rule | Fixes | Goes wrong |
+|---|---|---|
+| `lower` + `trim` (the "exact" method) | "Us And Them" = "Us and Them" | nothing found; it only removes differences that carry no meaning |
+| `º` and `°` to `o` (`translate`) | "1º De Julho" = "1° De Julho" | nothing found; neither sign is punctuation, so the punctuation rule does not catch them |
+| Remove accents (`strip_accents`) | "O Amor Nao Sabe Esperar" (Chinook) = "O Amor Não Sabe Esperar" (Spotify) | an accent can be the only difference between two words, e.g. Portuguese "é" (is) and "e" (and). Not seen within one artist here. Gain: 5 tracks |
+| Remove ` - ...` when it contains `remaster(ed)`, `mono` or `stereo` | "Black Dog - Remaster" = "Black Dog" | same name, different recording: "Stairway To Heaven" from the live album *The Song Remains The Same* (657,293 ms) matches the studio remaster (482,830 ms). Point 5 rejects it. Removing everything after " - " would be much worse: "Olodum - Alegria Geral" would become "olodum", the artist's name |
+| Keep every other suffix (live, session, edit, ...) | "Pais E Filhos" (studio) does not match "Pais e Filhos - Ao Vivo" | Chinook live albums name their tracks without a suffix, so a Chinook live track still matches the studio version. Point 5 catches that. The rule only looks at the suffix after " - ", so "Show Me How to Live" is safe |
+| Remove `(feat. ...)` and ` - feat. ...` | "Smooth" = "Smooth (feat. Rob Thomas)" | a "feat." version can be another recording: "Boulevard of Broken Dreams (feat. ... The American Idiot Broadway Company)" is the Broadway cast. Here Green Day's studio track also exists and wins the dedup (point 2), but for a song with only a cast version the match would be wrong. Point 5 is the safety net |
+| Remove a single digit in parentheses glued to the end, `\(\d\)$` | "Communication Breakdown(2)" = "Communication Breakdown" | a wider rule `\(\d+\)` would cut a year: "Mensagen De Amor (2000)" |
+| Remove a leading track number `^\d{1,2} - ` | "01 - Prowler" = "Prowler" | a title that really starts with a number and a dash. Not seen, but possible |
+| `&` to `and` | "Rock & Roll" = "Rock and Roll" | `&` inside a word: "R&B" becomes "randb" (harmless if both sides do it) |
+| Remove punctuation (`[[:punct:]]`), collapse spaces | "Wot's...Uh the Deal", apostrophes, commas | removing everything except `[a-z0-9 ]` instead would delete all non-Latin titles: 4,045 Spotify track-artist rows (Japanese, Korean, ...) would become empty (point 4) |
+
+Artists are compared with `lower` + `trim` only, after splitting Spotify's `artists` on `;`.
+
+**One macro, both sides.** The rules live in two macros, `track_name_key(column)` and `artist_key(column)`. Spotify and Chinook call the same macros, so the two sides cannot drift apart.
+- The plan calls them from both staging models. This design calls them one step later, in `int_spotify_track_artists` and `int_track_matched`.
+- Reason: the artist key only exists after Spotify's `artists` is split on `;`, and the split changes the number of rows, which staging must not do. Computing the name key in staging and the artist key in intermediate would split one match key over two layers.
+- Keeping both keys in the model where the match key is complete means one place to read and test per side. Staging stays rename and cast only.
+
+Portability: `strip_accents` and the regex flags are DuckDB functions. Snowflake has no `strip_accents`, so in P4 the macro needs a Snowflake version with `TRANSLATE` and an explicit accent map. A macro is exactly where such a difference belongs.
+
+### 2. Where the deduplication happens
+
+Staging does not change the number of rows. `stg_spotify_tracks` keeps all 114,000 rows: it renames, casts and drops `column00`, nothing else. The reduction happens in the intermediate layer:
+
+1. **`int_spotify_tracks`**: one row per `track_id` (89,741). The descriptive columns are identical within a `track_id` (checked; a singular test keeps it true). `popularity` = max over the track's rows, because it differs for 720 tracks.
+2. **`int_spotify_track_artists`**: one row per (`track_id`, artist), from `artists` split on `;` (123,424 rows). The keys are computed here with the macros.
+3. **`int_spotify_lookup`**: one row per (method, name key, artist key), chosen with `ROW_NUMBER()` in this order:
+   1. without a removed suffix (remaster, mono, stereo) before with one, so the original title wins;
+   2. higher `popularity` first;
+   3. smaller `track_id` first.
+
+Why `popularity` alone is not enough:
+- **Ties.** Of 7,170 normalized keys with more than one release, 1,415 have two or more releases with the same top popularity. Without the last rule the pick would be random, and could differ between two runs.
+- **It is not a stable value.** It differs within one `track_id` (720 tracks), and a new export of the file will move it. A choice that depends only on popularity can change with every refresh.
+- **It measures a release, not a recording.** "Eddie" by Red Hot Chili Peppers has 71 as a single, 66 on the album and 0 on a compilation.
+
+Because the original title comes first, the exact and the normalized lookup pick the same Spotify track for all 299 tracks that match both ways (checked: 0 differences).
+
+Duration is not used to choose between releases. It is used only afterwards, to accept or reject the chosen one (point 5).
+
+### 3. `match_method` and `int_track_matched`
+
+**`int_track_matched`**: one row per Chinook track (3,503), the step before `dim_track_spotify`. Its columns:
+- `track_id` (Chinook) and `spotify_track_id`;
+- `is_matched`;
+- `match_method`;
+- `duration_diff_ms`;
+- `rejected_reason`.
+
+| `match_method` | Meaning | Tracks |
+|---|---|---|
+| `exact` | name and artist equal after `lower` + `trim`, and both gates of point 5 passed | 242 |
+| `normalized` | equal only after the rules of point 1, and both gates passed | 86 |
+| `NULL` | no match (`is_matched = false`) | 3,175 |
+
+The 3,175 unmatched tracks are of three kinds:
+- 3,069 have no name match at all (`rejected_reason` NULL);
+- 80 have a name match rejected by duration (`rejected_reason = 'duration'`);
+- 26 have a name match rejected because only one side is live (`rejected_reason = 'live_mismatch'`).
+
+If both gates fail, the first one (duration) is recorded. `spotify_track_id` and `duration_diff_ms` are kept for rejected rows, so every rejection stays visible.
+
+A track that matches by both rules gets `exact`, because the strictest rule that matches wins. The two lookups are combined with a `method_rank` (1 exact, 2 normalized), and `ROW_NUMBER() OVER (PARTITION BY track_id ORDER BY method_rank)` keeps one row.
+
+**299 vs 297.** By name, 299 tracks match exactly. The plan's 297 matches only on the first artist of Spotify's `artists` list, while this design matches on any artist in the list (checked: 297 with the first artist only).
+
+### 4. Empty names
+
+- In SQL `NULL = NULL` is not true, but `'' = ''` is. If normalization reduced a name to an empty string on both sides, all such names of one artist would match each other.
+- With the naive `[^a-z0-9 ]` rule, 4,045 Spotify rows become empty, and the dedup would also collapse all of an artist's non-Latin songs into one "song".
+- Even with `[[:punct:]]`, three Spotify rows ("+", "???%") and one Chinook track ("\"?\"" by Lost) become empty.
+- Rule: the macro ends in `NULLIF(..., '')`, so an empty key is NULL and never joins. The Spotify row without name and artist (index 65900) is NULL from the start and drops out the same way.
+- Test: no key is an empty string, in either source.
+
+### 5. Proof that a match is right: two gates
+
+**Gate 1, duration.** Both sources have the track's duration: Chinook `Milliseconds` and Spotify `duration_ms`.
+- **Rule:** a name match counts only if `duration_diff_ms = abs(chinook_ms - spotify_ms) <= 10,000`.
+- **By name:** 434 tracks match (299 exact, 135 normalized).
+- **Within 10 s:** 354 (258 exact, 96 normalized).
+- **More than 30 s off (38):** almost all are Chinook live albums matched to a studio track by name:
+  - "Dazed And Confused" from *The Song Remains The Same*: 1,612,329 ms vs 386,373 ms;
+  - Deep Purple "Space Truckin'" from *The Final Concerts*: 1,196,094 ms vs 272,996 ms;
+  - two of the three Chinook "Stairway To Heaven" (live): only the studio one on *IV* is within 10 s.
+- **10 to 30 s off (42):** mixed. Some are live versions that happen to be close, for example Ozzy Osbourne "Crazy Train" from the live album *Tribute* (29 s). One threshold rejects them all.
+- **The cost of dedup before the join, which the plan requires.** The lookup picks one Spotify release per name and artist before it sees the Chinook duration. So a track is rejected even when another release would fit:
+  - Nirvana "On A Plain" (Chinook 196 s): the dataset has the *Nevermind (Remastered)* release at 194 s. Both releases have popularity 56, so the `track_id` tie-break picked the *MTV Unplugged* release at 225 s.
+  - Rolling Stones "Paint It Black" (Chinook 226 s): a 224 s release exists, but the more popular *Aftermath* release (202 s) was picked.
+  - This loses 2 tracks. They are accepted as the price of a simple, deterministic dedup.
+
+**Gate 2, live on one side only.** Duration alone lets in wrong pairs, because a live version can last almost as long as the studio version:
+
+| Chinook album | Track | Spotify release | Duration difference |
+|---|---|---|---|
+| *Live After Death* (Iron Maiden) | Flight Of Icarus | Piece of Mind (2015 Remaster) | 0.8 s |
+| *Live On Two Legs* (Pearl Jam) | Nothingman | Vitalogy | 4.2 s |
+| *Unplugged* (Eric Clapton) | Tears In Heaven | Rush (soundtrack) | 3.0 s |
+
+- **Rule:** `is_live` is computed on both sides from the words `live`, `ao vivo`, `unplugged`, `acustico`/`acústico`, `mtv` as whole words. On Chinook it comes from the album title. On Spotify it comes from the album title and from a ` - ...` suffix of the track name. The suffix only, so "Live And Let Die" by Guns N' Roses is not live. A pair is rejected when `is_live` differs.
+- **Result:** 26 of the 354 duration-checked pairs are rejected:
+  - 25 Chinook live tracks matched to a studio release (Iron Maiden, Nirvana *From The Muddy Banks Of The Wishkah*, Pearl Jam, Titãs and Os Paralamas *Acústico*, Zeca Pagodinho *Ao Vivo*, Eric Clapton *Unplugged*);
+  - 1 the other way round: Os Paralamas "Saber Amar" from the compilation *Arquivo II*, matched to a Spotify live album.
+- **Live on both sides stays matched:** Djavan "Acelerou" from *Djavan Ao Vivo* (Vol. 1 and Vol. 02) matches Spotify *Djavan "Ao Vivo"*. These two pairs are correct.
+- **Limitation, with the known count:** a live album whose title has none of these words is not detected. Known case: Iron Maiden *A Real Dead One*, a live album, has 1 accepted pair. *The Song Remains The Same* has the same problem, but its tracks are already rejected by duration. Other undetected live albums may exist. The words list can be extended, but a title alone cannot prove a recording is live.
+- **Accepted after both gates: 328 of 3,503 (9.4%)**, 242 exact and 86 normalized.
+
+Album title is not used as a general second signal (only 83 of the 354 duration-checked pairs have the same album name), because Spotify album titles carry "(Remastered)", "(Deluxe)" and compilations. It is used only for the live words.
+
+### Output and tests
+- **`dim_track_spotify`**: 3,503 rows, `int_track_matched` joined to `int_spotify_tracks` for the Spotify attributes. They are NULL when `is_matched = false`.
+- Several Chinook tracks may share one Spotify track (8 Spotify tracks among the 328 accepted matches). Grain stays per Chinook track, and money is never joined through it, so this cannot fan out revenue.
+- **Tests:**
+  - `int_track_matched.track_id` unique, and `equal_rowcount` with `dim_track` (3,503).
+  - `spotify_track_id` has a relationship to `int_spotify_tracks` where it is not NULL.
+  - `match_method` is `accepted_values` (`exact`, `normalized`) and is NULL exactly when `is_matched = false`.
+  - No empty key on either side.
+  - **Match rate, measured twice.** 100% is impossible here: Chinook also holds TV episodes (Lost, The Office, Battlestar Galactica), classical music and other tracks that Spotify's 114,000 rows do not have. The gates of point 5 also hide join errors. If both keys became constant, every track would match by name, but only 148 (4%) would pass the duration gate. If the join were always true and gave every track the same Spotify track, between 0 and 385 would pass, depending on that track's duration (median 201), which can fall inside a plausible range. So the rate is measured both before and after the gates:
+    - **name match rate** = `is_matched OR rejected_reason IS NOT NULL` (today 434 of 3,503). This is the one that shows a broken key or join.
+    - **accepted rate** = `is_matched` (today 328).
+    - A singular test fails when either rate is 0% or 100%.
+    - A warning band flags smaller drift: name matches 350 to 520, accepted 260 to 400.
+
+### Decisions (were open points)
+1. **The goal is the same recording, not the same song.** A name match with a duration difference above 10 s is not a match (`is_matched = false`, `rejected_reason = 'duration'`). This was "stay matched, flagged" in the first draft. That contradicted the goal, because the flagged rows would carry another recording's attributes.
+2. **Only `remaster(ed)`, `mono` and `stereo` are removed** as suffixes. Every other version word names another recording and stays in the key.
+3. **Live on one side only is not a match** (gate 2, 26 pairs). Live albums without a live word in the title stay a known limitation (at least 1 accepted pair, *A Real Dead One*).
+4. **Dedup stays before the join**, as the plan requires. That loses 2 tracks ("On A Plain", "Paint It Black") whose fitting release was not the one picked.

@@ -490,6 +490,9 @@
   `scripts/profile_spotify.sql`. 114,000 rows, 89,741 track ids, 114 genres with exactly 1,000 rows each
   (all as in the plan). The text columns match an independent CSV reader on every row.
   The plan's reference point reproduced: 297 of 3,503 tracks match on lower + trim + first artist.
+- Spotify task, design draft in `docs/design.md`, "Track matching": rules with a failing case for each,
+  dedup in the intermediate layer, `match_method`, empty keys, duration as proof. Prototype result:
+  299 exact (any listed artist, so 2 more than the plan) + 138 normalized = 437 of 3,503 (12.5%).
 
 **Learned**
 - Good tests on the money do not protect the links: break a model on purpose, column by column, to see
@@ -501,9 +504,36 @@
   the popularity differs between their rows. One row has no artist, album or track name.
 - Chinook has the same problem: 3,503 tracks, but only 3,345 distinct names per artist, so several
   store tracks can point to one Spotify track.
+- A name match does not prove the same recording: 83 of the 437 matches differ by more than 10 seconds,
+  mostly Chinook live albums, where "live" is in the album title and not in the track name.
 
 **Got stuck on**
 
 **Tomorrow (Day 6, Thu 24 Dec)**
-- Stretch P3, Spotify task: design first (normalization, dedup on the Spotify side, `match_method`,
-  tests), then code. Reference point: 297 of 3,503 tracks (8.5%).
+- Stretch P3, Spotify task: close the open points of the design (same song or same recording, match rate
+  test), then code: macro and the two staging models first. Reference point: 297 of 3,503 tracks (8.5%).
+
+## Day 6 (Thu 24 Dec 2026)
+
+**Goals**
+- [x] Stretch P3, Spotify task: finish the design
+- [ ] Code: normalization macros, `stg_spotify_tracks`, dedup, `int_track_matched`, tests
+
+**Done**
+- Design decision: the goal is the same recording, not the same song. A name match counts only within
+  10 s of duration. Only `remaster(ed)`, `mono` and `stereo` are removed as suffixes. By name 434 tracks
+  match (299 exact, 135 normalized); after the duration rule 354 (258 + 96), 10.1% of 3,503.
+- Review of the design (by Claude): all counts reproduced independently. Two findings: about 25 of the
+  354 accepted matches are still Chinook live albums matched to a studio track within 10 s, and the
+  match rate test must also look at the rate before the duration rule.
+- Both findings are in the design: a second gate rejects a pair when only one side is live (26 pairs), so
+  328 of 3,503 are accepted (242 exact + 86 normalized, 9.4%), and the match rate is measured before and
+  after the gates. Numbers reproduced independently.
+
+**Learned**
+- A 100% match rate is a sign of a broken join: `ROW_NUMBER() = 1` hides the fan-out, so the row count
+  and the `unique` test stay green.
+- A later filter can hide that sign. With constant keys every track matches by name (3,503), but after
+  the duration rule only 148 are left (4%), so a 0% / 100% test on the final result stays green.
+
+**Got stuck on**
