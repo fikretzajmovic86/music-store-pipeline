@@ -214,13 +214,13 @@ Names side by side, for artists that are in both sources:
 | Nirvana | Smells Like Teen Spirit | Smells Like Teen Spirit / Smells Like Teen Spirit - Remastered 2021 | two Spotify releases |
 | Nirvana | Been A Son | Been A Son - BBC Mark Goodier Session | a session: another recording |
 | Legião Urbana | 1º De Julho | 1° De Julho | ordinal sign vs degree sign |
-| Legião Urbana | Pais E Filhos | Pais e Filhos - Ao Vivo | case, live: another recording |
+| Legião Urbana | Pais E Filhos | Pais e Filhos - Ao Vivo | case, live marker: goes into the live flag, not the key (point 5) |
 | Iron Maiden | 01 - Prowler | (not in Spotify) | Chinook has track numbers in the name |
 | Santana | Smooth | Smooth (feat. Rob Thomas) | featured artist in the title |
 
-**Which suffixes are removed.** The suffix is the text after the **last** " - ", so "Song - Part 2 - Remastered" keeps "song - part 2". It is removed only when both hold:
+**Which suffixes are removed.** The suffix is either the last group in brackets at the end of the name ("Big City Nights (2015 - Remaster)") or the text after the **last** " - " that has no brackets in it, so "Song - Part 2 - Remastered" keeps "song - part 2". Brackets are checked first: the " - " inside "(2015 - Remaster)" is not a suffix separator (see "Review of unmatched pairs"). It is removed only when both hold:
 - it contains a word that names the same recording: `remaster`, `remastered`, `mono`, `stereo`;
-- it contains **no** word that names another recording: `live`, `ao vivo`, `en vivo`, `session(s)`, `edit`, `version`, `mix`, `remix`, `outtake`, `b-side`, `demo`, `acoustic`, `unplugged`, `instrumental`.
+- it contains **no** word that names another recording: the live words of `macros/live_words.sql` (`live`, `ao vivo`, `en vivo`, `acustico`, `unplugged`, `mtv`, see point 5), `session(s)`, `edit`, `version`, `mix`, `remix`, `outtake`, `b-side`, `demo`, `acoustic`, `instrumental`.
 
 The second condition matters because one suffix can name both. "Ruby Tuesday - Live / Remastered 2009" is a remastered **live** recording, and "Nightwish - Demo, Remastered" is a remastered demo. An earlier version of the macro removed everything after " - " as soon as "remaster" appeared anywhere. That turned these names into "ruby tuesday" and "nightwish", the keys of the studio recordings. 63 Spotify names were affected, 25 of them live; none of the 434 name matches changed. Both names are now cases in `check_name_keys`. RE2, DuckDB's regex engine, has no lookahead, so "remove unless it contains" is a `CASE WHEN` with `regexp_matches`, not a single `regexp_replace`.
 
@@ -246,13 +246,14 @@ Rules, in the order they run, each with a case it fixes and a case where it goes
 | `lower` + `trim` (the "exact" method) | "Us And Them" = "Us and Them" | nothing found; it only removes differences that carry no meaning |
 | `º` and `°` to `o` (`translate`) | "1º De Julho" = "1° De Julho" | nothing found; neither sign is punctuation, so the punctuation rule does not catch them |
 | Remove accents (`strip_accents`) | "O Amor Nao Sabe Esperar" (Chinook) = "O Amor Não Sabe Esperar" (Spotify) | an accent can be the only difference between two words, e.g. Portuguese "é" (is) and "e" (and). Not seen within one artist here. It also removes Japanese voicing marks: "ながれ星" becomes "なかれ星". Gain: 5 tracks |
-| Remove the last ` - ...` suffix when it contains `remaster(ed)`, `mono` or `stereo` and no keep word | "Black Dog - Remaster" = "Black Dog" | same name, different recording: "Stairway To Heaven" from the live album *The Song Remains The Same* (657,293 ms) matches the studio remaster (482,830 ms). Point 5 rejects it. Removing everything after " - " would be much worse: "Olodum - Alegria Geral" would become "olodum", the artist's name |
-| Keep every other suffix (live, session, edit, ...) | "Pais E Filhos" (studio) does not match "Pais e Filhos - Ao Vivo" | Chinook live albums name their tracks without a suffix, so a Chinook live track still matches the studio version. Point 5 catches that. The rule only looks at the suffix after " - ", so "Show Me How to Live" is safe |
-| Remove `(feat. ...)` and ` - feat. ...` | "Smooth" = "Smooth (feat. Rob Thomas)" | a "feat." version can be another recording: "Boulevard of Broken Dreams (feat. ... The American Idiot Broadway Company)" is the Broadway cast. Here Green Day's studio track also exists and wins the dedup (point 2), but for a song with only a cast version the match would be wrong. Point 5 is the safety net |
+| Remove `(feat. ...)` and ` - feat. ...` (before the suffix rule, so "Song - Remastered (feat. X)" ends in its suffix again) | "Smooth" = "Smooth (feat. Rob Thomas)" | a "feat." version can be another recording: "Boulevard of Broken Dreams (feat. ... The American Idiot Broadway Company)" is the Broadway cast. Here Green Day's studio track also exists and wins the dedup (point 2), but for a song with only a cast version the match would be wrong. Point 5 is the safety net |
+| Remove the last bracket group or ` - ...` suffix when it contains `remaster(ed)`, `mono` or `stereo` and no keep word | "Black Dog - Remaster" = "Black Dog" | same name, different recording: "Stairway To Heaven" from the live album *The Song Remains The Same* (657,293 ms) matches the studio remaster (482,830 ms). Point 5 rejects it. Removing everything after " - " would be much worse: "Olodum - Alegria Geral" would become "olodum", the artist's name |
+| Remove a bare live marker at the end: ` - Ao Vivo`, ` - Live`, `(Live)`, `(Ao Vivo)`, `(Acústico)`, `en vivo`; it can repeat ("(Ao Vivo) (Live)") | "Sem Essa de Malandro Agulha" (Chinook *Ao Vivo*) = "Sem Essa De Malandro Agulha - Ao Vivo" | allowed ONLY because the marker is not lost: `track_name_is_live` keeps it as a flag on both sides, and gate 2 (point 5) rejects live against studio. "Pais E Filhos" (studio) now has a name match with "Pais e Filhos - Ao Vivo", rejected by duration (27 s). Only a bare marker: "(Ao Vivo II)" and "- Live in Wacken 2017" stay in the key. Only the end of the name, so "Show Me How to Live" is safe |
+| Keep every other suffix (session, edit, demo, ...) | "The Seeker" does not match "The Seeker - Edit" | Chinook live albums name their tracks without a suffix, so a Chinook live track still matches the studio version by name. Point 5 catches that |
 | Remove a single digit in parentheses glued to the end, `\(\d\)$` | "Communication Breakdown(2)" = "Communication Breakdown" | a wider rule `\(\d+\)` would cut a year: "Mensagen De Amor (2000)" |
 | Remove a leading track number `^\d{1,2} - ` | "01 - Prowler" = "Prowler" | a title that really starts with a number and a dash. Not seen, but possible |
 | `&` to `and` | "Rock & Roll" = "Rock and Roll" | `&` inside a word: "R&B" becomes "randb" (harmless if both sides do it) |
-| Remove punctuation (`[[:punct:]]`), collapse spaces | "Wot's...Uh the Deal", apostrophes, commas | removing everything except `[a-z0-9 ]` instead would delete all non-Latin titles: 4,045 Spotify track-artist rows (Japanese, Korean, ...) would become empty (point 4) |
+| Delete apostrophes, turn every other punctuation sign (`[[:punct:]]`) into a space, collapse spaces | "Can't" = "Cant", "Trac-Trac" = "Trac Trac", "Pavuna/Luz" = "Pavuna / Luz" | deleting the other signs too glued words together: "Trac-Trac" became "tractrac" (see "Review of unmatched pairs"). Removing everything except `[a-z0-9 ]` instead would delete all non-Latin titles: 4,045 Spotify track-artist rows (Japanese, Korean, ...) would become empty (point 4) |
 
 Artists are compared with `lower` + `trim` only, after splitting Spotify's `artists` on `;`.
 
@@ -269,7 +270,7 @@ Staging does not change the number of rows. `stg_spotify_tracks` keeps all 114,0
 
 1. **`int_spotify_tracks`**: one row per `track_id` (89,741). The descriptive columns are identical within a `track_id` (checked; a singular test keeps it true). `popularity` = max over the track's rows, because it differs for 720 tracks.
 2. **`int_spotify_track_artists`**: one row per (`track_id`, artist), from `artists` split on `;` (123,424 rows). The keys are computed here with the macros.
-3. **`int_spotify_lookup`**: one row per (method, name key, artist key), 222,108 rows (111,344 exact + 110,764 normalized keys), chosen with `ROW_NUMBER()` in this order:
+3. **`int_spotify_lookup`**: one row per (method, name key, artist key, `is_live`), 222,139 rows (111,389 exact + 110,750 normalized), chosen with `ROW_NUMBER()` in this order:
    1. without a removed suffix (remaster, mono, stereo) before with one, so the original title wins;
    2. higher `popularity` first;
    3. smaller `track_id` first.
@@ -279,7 +280,9 @@ Why `popularity` alone is not enough:
 - **It is not a stable value.** It differs within one `track_id` (720 tracks), and a new export of the file will move it. A choice that depends only on popularity can change with every refresh.
 - **It measures a release, not a recording.** "Eddie" by Red Hot Chili Peppers has 71 as a single, 66 on the album and 0 on a compilation.
 
-Because the original title comes first, the exact and the normalized lookup pick the same Spotify track for all 299 tracks that match both ways (checked: 0 differences).
+**Why `is_live` is part of the grain.** The normalized key no longer contains a bare live marker, so "Daughter - Remastered" (*Vs.*) and "Daughter - Live" share the key "daughter". With one row per key, the more popular live release won, and the studio track on *Vs.* lost its accepted match. With `is_live` in the partition, the lookup keeps one live and one studio candidate, and `int_track_matched` prefers the one whose live flag equals the Chinook track's. 19 Chinook tracks have both candidates. This also fixed "On A Plain" (point 5), whose studio release had lost the tie-break to *MTV Unplugged*.
+
+Because the original title comes first, the exact and the normalized lookup pick the same Spotify track for all 299 tracks that match both ways, per live flag (checked: 0 differences).
 
 Duration is not used to choose between releases. It is used only afterwards, to accept or reject the chosen one (point 5).
 
@@ -291,23 +294,23 @@ Duration is not used to choose between releases. It is used only afterwards, to 
 - `match_method`;
 - `duration_diff_ms`;
 - `rejected_reason`;
-- `chinook_is_live` and `spotify_is_live` (gate 2, macro `is_live_text`, the same word list on both sides);
+- `chinook_is_live` and `spotify_is_live` (gate 2: macro `is_live_text` on the album title or `track_name_is_live` on the end of the track name, the same rule on both sides);
 - `name_key_normalized` (the Chinook key, tested to never be `''`).
 
 | `match_method` | Meaning | Tracks |
 |---|---|---|
-| `exact` | name and artist equal after `lower` + `trim`, and both gates of point 5 passed | 242 |
-| `normalized` | equal only after the rules of point 1, and both gates passed | 86 |
-| `NULL` | no match (`is_matched = false`) | 3,175 |
+| `exact` | name and artist equal after `lower` + `trim`, and both gates of point 5 passed | 243 |
+| `normalized` | equal only after the rules of point 1, and both gates passed | 120 |
+| `NULL` | no match (`is_matched = false`) | 3,140 |
 
-The 3,175 unmatched tracks are of three kinds:
-- 3,069 have no name match at all (`rejected_reason` NULL);
-- 80 have a name match rejected by duration (`rejected_reason = 'duration'`);
-- 26 have a name match rejected because only one side is live (`rejected_reason = 'live_mismatch'`).
+The 3,140 unmatched tracks are of three kinds:
+- 3,020 have no name match at all (`rejected_reason` NULL);
+- 93 have a name match rejected by duration (`rejected_reason = 'duration'`);
+- 27 have a name match rejected because only one side is live (`rejected_reason = 'live_mismatch'`).
 
 If both gates fail, the first one (duration) is recorded. `spotify_track_id` and `duration_diff_ms` are kept for rejected rows, so every rejection stays visible.
 
-A track that matches by both rules gets `exact`, because the strictest rule that matches wins. The two lookups are combined with a `method_rank` (1 exact, 2 normalized), and `ROW_NUMBER() OVER (PARTITION BY track_id ORDER BY method_rank)` keeps one row.
+A track that matches by both rules gets `exact`, because the strictest rule that matches wins. The two lookups are combined with a `method_rank` (1 exact, 2 normalized), and `ROW_NUMBER() OVER (PARTITION BY track_id ORDER BY <same live flag first>, method_rank)` keeps one row. The live flag comes first: a Chinook live track with an exact studio candidate and a normalized live candidate gets the live one, because the goal is the same recording.
 
 **299 vs 297.** By name, 299 tracks match exactly. The plan's 297 matches only on the first artist of Spotify's `artists` list, while this design matches on any artist in the list (checked: 297 with the first artist only).
 
@@ -323,17 +326,17 @@ A track that matches by both rules gets `exact`, because the strictest rule that
 
 **Gate 1, duration.** Both sources have the track's duration: Chinook `Milliseconds` and Spotify `duration_ms`.
 - **Rule:** a name match counts only if `duration_diff_ms = abs(chinook_ms - spotify_ms) <= 10,000`.
-- **By name:** 434 tracks match (299 exact, 135 normalized).
-- **Within 10 s:** 354 (258 exact, 96 normalized).
-- **More than 30 s off (38):** almost all are Chinook live albums matched to a studio track by name:
+- **By name:** 483 tracks match (293 exact, 190 normalized; 299 match exactly, but 6 of them take a normalized live candidate).
+- **Within 10 s:** 390 (255 exact, 135 normalized).
+- **More than 30 s off (42):** almost all are Chinook live albums matched to a studio track by name:
   - "Dazed And Confused" from *The Song Remains The Same*: 1,612,329 ms vs 386,373 ms;
   - Deep Purple "Space Truckin'" from *The Final Concerts*: 1,196,094 ms vs 272,996 ms;
   - two of the three Chinook "Stairway To Heaven" (live): only the studio one on *IV* is within 10 s.
-- **10 to 30 s off (42):** mixed. Some are live versions that happen to be close, for example Ozzy Osbourne "Crazy Train" from the live album *Tribute* (29 s). One threshold rejects them all.
+- **10 to 30 s off (51):** mixed. Some are live versions that happen to be close, for example Ozzy Osbourne "Crazy Train" from the live album *Tribute* (29 s). One threshold rejects them all.
 - **The cost of dedup before the join, which the plan requires.** The lookup picks one Spotify release per name and artist before it sees the Chinook duration. So a track is rejected even when another release would fit:
-  - Nirvana "On A Plain" (Chinook 196 s): the dataset has the *Nevermind (Remastered)* release at 194 s. Both releases have popularity 56, so the `track_id` tie-break picked the *MTV Unplugged* release at 225 s.
   - Rolling Stones "Paint It Black" (Chinook 226 s): a 224 s release exists, but the more popular *Aftermath* release (202 s) was picked.
-  - This loses 2 tracks. They are accepted as the price of a simple, deterministic dedup.
+  - This loses 1 track. It is accepted as the price of a simple, deterministic dedup.
+  - Nirvana "On A Plain" was the second case: the *MTV Unplugged* release (225 s) won a popularity tie against *Nevermind* (194 s). Since `is_live` is part of the lookup grain (point 2), the studio release is its own candidate, and the track is accepted.
 
 **Gate 2, live on one side only.** Duration alone lets in wrong pairs, because a live version can last almost as long as the studio version:
 
@@ -343,35 +346,99 @@ A track that matches by both rules gets `exact`, because the strictest rule that
 | *Live On Two Legs* (Pearl Jam) | Nothingman | Vitalogy | 4.2 s |
 | *Unplugged* (Eric Clapton) | Tears In Heaven | Rush (soundtrack) | 3.0 s |
 
-- **Rule:** `is_live` is computed on both sides from the words `live`, `ao vivo`, `unplugged`, `acustico`/`acústico`, `mtv` as whole words. On Chinook it comes from the album title. On Spotify it comes from the album title and from a ` - ...` suffix of the track name. The suffix only, so "Live And Let Die" by Guns N' Roses is not live. A pair is rejected when `is_live` differs.
-- **Result:** 26 of the 354 duration-checked pairs are rejected:
-  - 25 Chinook live tracks matched to a studio release (Iron Maiden, Nirvana *From The Muddy Banks Of The Wishkah*, Pearl Jam, Titãs and Os Paralamas *Acústico*, Zeca Pagodinho *Ao Vivo*, Eric Clapton *Unplugged*);
-  - 1 the other way round: Os Paralamas "Saber Amar" from the compilation *Arquivo II*, matched to a Spotify live album.
+- **Rule:** `is_live` is computed on both sides from the words `live`, `ao vivo`, `en vivo`, `acustico`/`acústico`, `unplugged`, `mtv` as whole words, in the album title OR at the end of the track name (the text after the last " - ", or the last group in brackets: macro `track_name_is_live`). The same rule on both sides. Only the end of the name, so "Live And Let Die" by Guns N' Roses is not live. A pair is rejected when `is_live` differs.
+- **One word list.** The words are in `macros/live_words.sql`: `live_marker_words()` (removed from the key and live) and `live_album_words()` (`unplugged`, `mtv`: live, never removed). `track_name_key`, `is_live_text` and the keep list of the suffix rule read the same macros. Found in review: `en vivo` was removed from the key but missing from `is_live_text`, so "Tren al Sur (En Vivo)" (435 s) counted as studio and pushed out "Tren Al Sur" (337 s). No Chinook match changed, but it broke the condition of point 6: a marker may leave the key only if it stays in `is_live`. Case 44 in `check_name_keys` keeps it fixed.
+- The track name part became necessary with the live marker rule of point 1: the key no longer says "(Live)", so the flag is the only place where it still counts. Example: Judas Priest "Breaking The Law (Live)" on the compilation *Living After Midnight* is 9.6 s from the studio track, inside the duration gate. Only the name says it is live.
+- **Result:** 27 of the 390 duration-checked pairs are rejected:
+  - 22 Chinook live tracks matched to a studio release (Iron Maiden, Nirvana *From The Muddy Banks Of The Wishkah*, Pearl Jam, Titãs *Acústico*, Eric Clapton *Unplugged*, Judas Priest "Breaking The Law (Live)", ...);
+  - 5 the other way round, a Chinook studio or compilation track matched to a Spotify live one: Os Paralamas "Saber Amar" (*Arquivo II*), Cidade Negra "Onde Você Mora?" and "Pensamento" (*Cidade Negra - Hits*, Spotify "(Acústico)"), Marisa Monte "A Menina Dança" (*Barulhinho Bom*), Caetano Veloso "A Luz De Tieta" (*Prenda Minha*). Some of these may be the same recording on a compilation, but nothing in the Chinook data says so: a smaller correct number.
 - **Live on both sides stays matched:** Djavan "Acelerou" from *Djavan Ao Vivo* (Vol. 1 and Vol. 02) matches Spotify *Djavan "Ao Vivo"*. These two pairs are correct.
 - **Limitation, with the known count:** a live album whose title has none of these words is not detected. Known cases, both live albums by Iron Maiden, with at least 4 accepted pairs: *A Real Dead One* has 1 ("The Number Of The Beast") and *Rock In Rio* has 3 ("The Wicker Man", "Blood Brothers", "The Number Of The Beast"). *The Song Remains The Same* has the same problem, but its tracks are already rejected by duration. Other undetected live albums may exist. The words list can be extended, but a title alone cannot prove a recording is live.
-- **Accepted after both gates: 328 of 3,503 (9.4%)**, 242 exact and 86 normalized.
+- **Accepted after both gates: 363 of 3,503 (10.4%)**, 243 exact and 120 normalized.
 
-Album title is not used as a general second signal (only 83 of the 354 duration-checked pairs have the same album name), because Spotify album titles carry "(Remastered)", "(Deluxe)" and compilations. It is used only for the live words.
+Album title is not used as a general second signal (only 83 of the 354 duration-checked pairs before the unmatched-pairs review have the same album name), because Spotify album titles carry "(Remastered)", "(Deluxe)" and compilations. It is used only for the live words.
+
+### 6. Review of unmatched pairs
+
+`analyses/unmatched_pairs.sql` takes every Chinook track without a name match whose artist is on Spotify (2,199 before this review, 2,150 after) and shows the one most similar Spotify name of the same artist: `jaro_winkler_similarity` on the normalized keys, ties broken by the smaller duration difference, then `spotify_track_id`. 20 of the first 60, with the rules as they were before the review:
+
+| # | Chinook | Spotify | Artist | Chinook album | Similarity | Δ duration | Group | What it shows |
+|---|---|---|---|---|---|---|---|---|
+| 1 | Sem Essa de Malandro Agulha | Sem Essa De Malandro Agulha - Ao Vivo | Zeca Pagodinho | Ao Vivo [IMPORT] | 0.954 | 0.1 s | same recording, rule misses it | live marker (pattern A) |
+| 2 | Posso Até Me Apaixonar | Posso Até Me Apaixonar - Ao Vivo | Zeca Pagodinho | Ao Vivo [IMPORT] | 0.947 | 0.1 s | same recording, rule misses it | A |
+| 3 | Coração Em Desalinho | Coração Em Desalinho - Ao Vivo | Zeca Pagodinho | Ao Vivo [IMPORT] | 0.943 | 0.1 s | same recording, rule misses it | A |
+| 4 | Feirinha da Pavuna/Luz do Repente/Bagaço da Laranja | Feirinha Da Pavuna / Luz Do Repente / Bagaço Da Laranja - Ao Vivo | Zeca Pagodinho | Ao Vivo [IMPORT] | 0.921 | 0.1 s | same recording, rule misses it | A and the slash (pattern B) |
+| 5 | A Sombra Da Maldade | A Sombra Da Maldade (Ao Vivo) | Cidade Negra | Acústico MTV [Live] | 0.941 | 3.5 s | same recording, rule misses it | A, in brackets |
+| 6 | Fato Consumado | Fato Consumado (Ao Vivo) | Djavan | Djavan Ao Vivo - Vol. 02 | 0.927 | 8.1 s | same recording, rule misses it | A |
+| 7 | A Novidade (Live) | A novidade - Ao vivo | Gilberto Gil | Quanta Gente Veio Ver (Live) | 0.902 | 1.4 s | same recording, rule misses it | A, a marker on both sides |
+| 8 | Trac Trac | Trac-Trac | Os Paralamas Do Sucesso | Arquivo II | 0.978 | 0.4 s | same recording, rule misses it | hyphen glued the words (B) |
+| 9 | Big City Nights | Big City Nights (2015 - Remaster) | Scorpions | 20th Century Masters ... Best of Scorpions | 0.950 | 2.7 s | same recording, rule misses it | dash inside brackets (B) |
+| 10 | Flight Of The Icarus | Flight of Icarus - 2015 Remaster | Iron Maiden | Piece Of Mind | 0.960 | 0.5 s | same recording, rule misses it | spelling, no rule |
+| 11 | Foxy Lady | Foxey Lady | Jimi Hendrix | Are You Experienced? | 0.977 | 0.6 s | same recording, rule misses it | spelling, no rule |
+| 12 | Evenflow | Even Flow | Pearl Jam | Ten | 0.978 | 1.1 s | same recording, rule misses it | spelling, no rule |
+| 13 | Can't Stop Loving You | Can't Stop Lovin' You | Van Halen | The Best Of Van Halen, Vol. I | 0.990 | 1.0 s | same recording, rule misses it | spelling, no rule |
+| 14 | Meu Bem-Querer | Meu Bem Querer | Djavan | Djavan Ao Vivo - Vol. 02 | 0.986 | 51.2 s | same title, another recording | B gives a name match, duration rejects it |
+| 15 | Run To The Hilss | Run to the Hills - 2015 Remaster | Iron Maiden | A Real Dead One | 0.975 | 4.1 s | same title, another recording | spelling; also a live album without a live word |
+| 16 | Breaking The Law (Live) | Breaking the Law | Judas Priest | Living After Midnight | 0.952 | 9.6 s | same title, another recording | only the name says live; inside 10 s |
+| 17 | Bichos Escrotos (Vinheta) | Bichos escrotos | Titãs | Acústico | 0.930 | 90.2 s | same title, another recording | a "vinheta" is a short fragment |
+| 18 | The Seeker | The Seeker - Edit | The Who | My Generation - The Very Best Of The Who | 0.933 | 14.3 s | same title, another recording | an edit stays in the key |
+| 19 | O Que Será (À Flor Da Terra) | O Que Será (A Flor Da Pele) | Chico Buarque | Minha Historia | 0.945 | 80.1 s | another song | similarity is not identity (pattern C) |
+| 20 | Tudo Igual | Tudo azul | Lulu Santos | Lulu Santos - RCA 100 Anos De Música - Álbum 02 | 0.913 | 58.0 s | another song | C |
+
+**Pattern A: a live marker at the end of the Spotify name, a live Chinook album. Rule changed.**
+- 12 Zeca Pagodinho tracks from *Ao Vivo [IMPORT]* match "... - Ao Vivo" on Spotify *Zeca Pagodinho Ao Vivo*, most of them 0.1 s apart. Djavan *Ao Vivo* (11), Cidade Negra and Os Paralamas *Acústico*, Titãs and Gilberto Gil show the same thing, with " - Ao Vivo", "(Ao Vivo)" or "(Live)".
+- The live marker was in the key so that a live track would never match a studio one. Gate 2 now does that job, so the marker can leave the key **on condition** that it is kept as a flag. Three changes go together:
+  1. `track_name_key` removes a bare live marker at the end of the name (point 1);
+  2. `track_name_is_live` reads the end of the track name on **both** sides, and gate 2 uses it next to the album title (point 5). Without this, "Breaking The Law (Live)" (#16, 9.6 s) would be accepted against the studio track;
+  3. `int_spotify_lookup` keeps `is_live` in its grain, and `int_track_matched` prefers the candidate with the same live flag (point 2). Without this, the studio "Daughter" on *Vs.* lost its accepted match to the more popular "Daughter - Live".
+- Only a bare marker is removed. "(Ao Vivo II)" or "- Live in Wacken 2017" stay in the key: a smaller correct number.
+
+**Pattern B: names with a dash. Rule changed (two places).**
+- The punctuation rule **deleted** the hyphen, so "Trac-Trac" became "tractrac" and "Meu Bem-Querer" became "meu bemquerer", while the other side had "trac trac" and "meu bem querer". The slash in "Pavuna/Luz" did the same. Now every punctuation sign becomes a space; only apostrophes are still deleted, so "Can't" stays equal to "Cant". This rule gave a name match to "Meu Bem-Querer" (#14), and duration correctly rejected it: the live Chinook track is 51 s from the studio one.
+- The suffix rule cut at the last " - " even inside brackets: "Big City Nights (2015 - Remaster)" became "big city nights (2015", and the key "big city nights 2015". Now a version suffix in brackets is checked first, and a " - " suffix must contain no brackets. Gains: "Big City Nights", Black Sabbath "N.I.B.", Mötley Crüe "Dr. Feelgood". Removing `feat.` now runs before the suffix rule, so "Song - Remastered (feat. X)" ends in its suffix again.
+
+**Pattern C: very similar, another song. No rule.**
+- "O Que Será (À Flor Da Terra)" and "O Que Será (A Flor Da Pele)" score 0.945 and are two different songs by Chico Buarque (80 s apart). Jaro-Winkler gives extra weight to a common beginning, and titles of one artist often share one ("O Que Será (...)", "Tudo ...").
+- The other way round, "Vai Adiar" against "Vai Vadiar" (0.980) looks like another song but is most likely a Chinook spelling error: Spotify has "Vai Vadiar - Ao Vivo" on *Zeca Pagodinho Ao Vivo*.
+- So similarity says nothing reliable in either direction. It is used only to find candidates for review, never to match.
+
+**Spelling errors: no rule.** "Run To The Hilss", "Flight Of The Icarus", "Foxey Lady", "Evenflow", "Lovin'". Each would need its own rule, which is a lookup table, not normalization. "Run To The Hilss" (#15) shows a second reason: it comes from *A Real Dead One*, a live album without a live word (point 5, limitation), so fixing the spelling would accept a wrong pair 4.1 s apart.
+
+**Result.** Name matches 434 → 483, accepted 328 → 363 (242 → 243 exact, 86 → 120 normalized). No accepted match was lost, and no name match was lost.
+
+| Cause | Newly accepted | Tracks |
+|---|---|---|
+| A: live marker | 30 | Zeca Pagodinho 12 (Chico Não Vai na Corimba, Coração Em Desalinho, Faixa Amarela, Feirinha da Pavuna..., Minha Fé, Não Sou Mais Disso, Posso Até Me Apaixonar, Rugas, Sem Essa de Malandro Agulha, Seu Balancê, Verdade, Vivo Isolado Do Mundo); Djavan 11 (A Carta, Amar É Tudo, Azul, Boa Noite, Cigano, Fato Consumado, Lilás, Nem Um Dia, Pétala, Serrado, Álibi); Os Paralamas 3 (Caleidoscópio, Tendo A Lua, Uns Dias); Cidade Negra 2 (A Sombra Da Maldade, Girassol); Gilberto Gil "A Novidade (Live)"; Titãs "Marvin" |
+| B: hyphen as a space | 1 | Os Paralamas "Trac Trac" (Feirinha da Pavuna needed both A and B, counted under A) |
+| B: suffix in brackets | 3 | Black Sabbath "N.I.B.", Scorpions "Big City Nights", Mötley Crüe "Dr. Feelgood" |
+| `is_live` in the lookup grain | 1 | Nirvana "On A Plain" |
+
+7 of the 35 were already name matches that the gates had rejected (Pétala, Caleidoscópio and On A Plain by duration; Uns Dias, Seu Balancê, Minha Fé, Chico Não Vai na Corimba as live against studio): they now get the live or studio release that fits. 49 tracks got a name match for the first time: 28 are accepted, and 21 are rejected by the gates (16 by duration, 5 as live against studio), for example "Pais E Filhos", "Breaking The Law (Live)" and "Meu Bem-Querer".
+
+The cases are in `check_name_keys` (cases 12 and 28 to 43), added before the macro changed: 10 of them failed with the old macro. Case 44 ("Tren al Sur (En Vivo)") came with the fix of the live word list (point 5); 44 cases in total.
 
 ### Output and tests
 - **`dim_track_spotify`**: 3,503 rows, `int_track_matched` joined to `int_spotify_tracks` for the Spotify attributes. They are NULL when `is_matched = false`.
-- Several Chinook tracks may share one Spotify track (8 Spotify tracks among the 328 accepted matches). Grain stays per Chinook track, and money is never joined through it, so this cannot fan out revenue.
+- Several Chinook tracks may share one Spotify track (8 Spotify tracks among the 363 accepted matches). Grain stays per Chinook track, and money is never joined through it, so this cannot fan out revenue.
 - **Tests:**
   - `int_track_matched.track_id` unique, and `equal_rowcount` with `stg_tracks` (3,503). `stg_tracks`, not `dim_track`: an intermediate model does not depend on a mart, so the Chinook side is built from the staging models.
   - `spotify_track_id` has a relationship to `int_spotify_tracks` where it is not NULL.
   - `match_method` is `accepted_values` (`exact`, `normalized`) and is NULL exactly when `is_matched = false`.
-  - **Every method is used:** a singular test fails when `exact` or `normalized` has no row. `accepted_values` only forbids other values, so it passes when one disappears. With the method order reversed, all 242 exact matches become normalized, and only this test fails.
-  - **The gates, checked on the result:** for every row with `is_matched = true`, `duration_diff_ms <= 10,000` and `chinook_is_live = spotify_is_live` (two `expression_is_true`, written as `not is_matched or coalesce(..., false)` so that unmatched rows with NULLs pass and a NULL on an accepted row fails). With the duration gate removed from the model, 42 rows fail; with the live gate removed, 26. The rate band does not see either (370 and 354 accepted, inside 260 to 400).
+  - **Every method is used:** a singular test fails when `exact` or `normalized` has no row. `accepted_values` only forbids other values, so it passes when one disappears. With the method order reversed, all 243 exact matches become normalized, and only this test fails.
+  - **The gates, checked on the result:** for every row with `is_matched = true`, `duration_diff_ms <= 10,000` and `chinook_is_live = spotify_is_live` (two `expression_is_true`, written as `not is_matched or coalesce(..., false)` so that unmatched rows with NULLs pass and a NULL on an accepted row fails). With the duration gate removed from the model, 49 rows fail; with the live gate removed, 27. The rate band sees neither (412 and 390 accepted, inside 290 to 440), and it is not meant to: these two tests are.
   - No empty key on either side.
   - `int_spotify_track_artists.artist_name` never contains `;`. A split on the wrong separator (`,`) passes every other test; this one fails with 22,615 rows.
-  - **Match rate, measured twice.** 100% is impossible here: Chinook also holds TV episodes (Lost, The Office, Battlestar Galactica), classical music and other tracks that Spotify's 114,000 rows do not have. The gates of point 5 also hide join errors. If both keys became constant, every track would match by name, but only 148 (4%) would pass the duration gate. If the join were always true and gave every track the same Spotify track, between 0 and 385 would pass, depending on that track's duration (median 201), which can fall inside a plausible range. So the rate is measured both before and after the gates:
-    - **name match rate** = `is_matched OR rejected_reason IS NOT NULL` (today 434 of 3,503). This is the one that shows a broken key or join.
-    - **accepted rate** = `is_matched` (today 328).
+  - **Match rate, measured twice.** 100% is impossible here: Chinook also holds TV episodes (Lost, The Office, Battlestar Galactica), classical music and other tracks that Spotify's 114,000 rows do not have. The gates of point 5 also hide join errors. If both keys became constant, every track would match by name, but only 148 (4%) would pass the duration gate. If the join were always true and gave every track the same Spotify track, between 0 and 385 would pass, depending on that track's duration (median 201), which can fall inside a plausible range. (These two numbers were measured before the unmatched-pairs review.) So the rate is measured both before and after the gates:
+    - **name match rate** = `is_matched OR rejected_reason IS NOT NULL` (today 483 of 3,503). This is the one that shows a broken key or join.
+    - **accepted rate** = `is_matched` (today 363).
     - A singular test fails when either rate is 0% or 100%.
-    - A warning band flags smaller drift: name matches 350 to 520, accepted 260 to 400.
+    - A warning band flags smaller drift: name matches 390 to 580, accepted 290 to 440, about 20% around today's values. The first band (350 to 520, 260 to 400) was set around 434 and 328; after the unmatched-pairs review 363 sat 37 below its top, so it was moved with the reviewed rule change. The band is moved only together with a reviewed rule change, never to silence a warning.
 
 ### Decisions (were open points)
 1. **The goal is the same recording, not the same song.** A name match with a duration difference above 10 s is not a match (`is_matched = false`, `rejected_reason = 'duration'`). This was "stay matched, flagged" in the first draft. That contradicted the goal, because the flagged rows would carry another recording's attributes.
 2. **Only `remaster(ed)`, `mono` and `stereo` are removed** as suffixes. Every other version word names another recording and stays in the key.
-3. **Live on one side only is not a match** (gate 2, 26 pairs). Live albums without a live word in the title stay a known limitation (at least 4 accepted pairs, from *A Real Dead One* and *Rock In Rio*).
-4. **Dedup stays before the join**, as the plan requires. That loses 2 tracks ("On A Plain", "Paint It Black") whose fitting release was not the one picked.
+3. **Live on one side only is not a match** (gate 2, 27 pairs). Live albums without a live word in the title stay a known limitation (at least 4 accepted pairs, from *A Real Dead One* and *Rock In Rio*).
+4. **Dedup stays before the join**, as the plan requires, once per live flag. That loses 1 track ("Paint It Black") whose fitting release was not the one picked.
+5. **A bare live marker leaves the key and becomes a flag** (unmatched-pairs review, below). Gate 2 compares that flag, so live and studio stay apart.
+6. **Punctuation becomes a space, apostrophes are deleted, and a version suffix can be in brackets** (unmatched-pairs review, below).
+7. **No similarity matching, no spelling rules.** `jaro_winkler_similarity` is used only to review near misses (`analyses/unmatched_pairs.sql`), never to match.

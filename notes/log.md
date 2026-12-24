@@ -517,7 +517,7 @@
 
 **Goals**
 - [x] Stretch P3, Spotify task: finish the design
-- [ ] Code: normalization macros, `stg_spotify_tracks`, dedup, `int_track_matched`, tests
+- [x] Code: normalization macros, `stg_spotify_tracks`, dedup, `int_track_matched`, tests
 
 **Done**
 - Design decision: the goal is the same recording, not the same song. A name match counts only within
@@ -545,6 +545,13 @@
   duration unit fail; a join without the artist gives a warning. Duration gate off, live gate off and
   method order reversed passed every test, so three tests were added; each now fails the right one
   (42 rows, 26 rows, `exact` missing). Full `dbt build` PASS=162.
+- Review of unmatched pairs (`analyses/unmatched_pairs.sql`, 20 pairs in `docs/design.md`, point 6). Rules
+  changed: a bare live marker leaves the key and becomes a flag, punctuation becomes a space, a version
+  suffix can be in brackets. Name matches 434 -> 483, accepted 328 -> 363 (243 exact + 120 normalized,
+  10.4%). 35 new accepted matches, none lost. 43 name checks ok, full `dbt build` PASS=163.
+- Review fix: `en vivo` was removed from the key but missing from the live flag (211 lookup rows counted as
+  studio). The live words are now in one place, `macros/live_words.sql`. Still 483 / 363; 44 name checks.
+  Warning band moved to 390-580 and 290-440 together with the reviewed rule change.
 
 **Learned**
 - A 100% match rate is a sign of a broken join: `ROW_NUMBER() = 1` hides the fan-out, so the row count
@@ -553,5 +560,13 @@
   the duration rule only 148 are left (4%), so a 0% / 100% test on the final result stays green.
 - Seen on the real model: with a join that is always true, 290 tracks are accepted, inside the expected
   band (260 to 400). Only the name match rate (3,503 of 3,503) shows the error.
+- Similarity is good for finding candidates to read, not for matching: two different songs score 0.945
+  ("O Que Será (À Flor Da Terra)" and "(A Flor Da Pele)"), while a pattern in the misses gave 30 matches.
+- One rule in two places drifts apart. A macro can return plain text, so a word list can live in one place.
 
 **Got stuck on**
+
+**Tomorrow (Day 7, Fri 25 Dec)**
+- Finish the main stretch task: `dim_track_spotify` (3,503 rows; Spotify columns NULL for unmatched and
+  rejected tracks), and answer what `popularity` means in that table.
+- Then the short stretch tasks: point-in-time join (3 h), dbt unit test for the rate model (2 h).

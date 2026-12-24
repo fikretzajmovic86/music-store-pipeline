@@ -2,7 +2,7 @@
 -- accepted_values only says that no OTHER value appears; it passes when a
 -- value disappears. That happens when the method order is reversed: the
 -- normalized key also matches every exact pair, so with normalized first,
--- exact vanishes completely (242 exact become normalized) and every other
+-- exact vanishes completely (all 243 exact become normalized) and every other
 -- test still passes. Returns each method that has no row.
 with expected (match_method) as (
     values ('exact'), ('normalized')

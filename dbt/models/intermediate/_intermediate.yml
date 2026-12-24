@@ -78,14 +78,15 @@ models:
 
   - name: int_spotify_lookup
     description: >
-      One row per (match_method, name_key, artist_key): the single Spotify
-      track a Chinook track with that name and artist is matched to. Chosen
-      by: no removed version suffix first, then higher popularity, then
-      smaller spotify_track_id. release_count = number of candidates.
+      One row per (match_method, name_key, artist_key, is_live): the single
+      Spotify track a Chinook track with that name and artist is matched to,
+      once for a live and once for a studio recording. Chosen by: no removed
+      version suffix first, then higher popularity, then smaller
+      spotify_track_id. release_count = number of candidates.
     data_tests:
       - dbt_utils.unique_combination_of_columns:
           arguments:
-            combination_of_columns: [match_method, name_key, artist_key]
+            combination_of_columns: [match_method, name_key, artist_key, is_live]
     columns:
       - name: match_method
         data_tests:
@@ -96,6 +97,8 @@ models:
       - name: name_key
         data_tests: [not_null]
       - name: artist_key
+        data_tests: [not_null]
+      - name: is_live
         data_tests: [not_null]
       - name: spotify_track_id
         data_tests:
@@ -111,8 +114,8 @@ models:
       Chinook staging models (not dim_track) with the same key macros as the
       Spotify side. A name match is accepted only if the durations differ by
       at most 10 s and the release is live on both sides or on neither.
-      Today: 242 exact, 86 normalized, 80 rejected by duration, 26 rejected
-      as live_mismatch, 3,069 without a name match.
+      Today: 243 exact, 120 normalized, 93 rejected by duration, 27 rejected
+      as live_mismatch, 3,020 without a name match.
     data_tests:
       - dbt_utils.equal_rowcount:
           arguments:

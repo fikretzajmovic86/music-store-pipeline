@@ -5,9 +5,10 @@
 --        tracks that Spotify does not have, so a name match for every track
 --        means the join condition no longer tells pairs apart.
 -- Both rates, because the gates hide join errors: with constant keys every
--- track matches by name, but only 148 (4%) pass the duration gate.
---   name match rate = is_matched or rejected_reason is not null  (today 434)
---   accepted rate   = is_matched                                 (today 328)
+-- track matches by name, but only 148 (4%) pass the duration gate (measured
+-- before the unmatched-pairs review).
+--   name match rate = is_matched or rejected_reason is not null  (today 483)
+--   accepted rate   = is_matched                                 (today 363)
 with rates as (
     select
         count(*)                                                                    as tracks,

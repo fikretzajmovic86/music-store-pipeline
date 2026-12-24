@@ -7,10 +7,16 @@
 -- artist_key), so the two keys cannot drift apart.
 --
 -- Steps:
---   1. name match: exact key first (method_rank 1), normalized key second (2);
---      ROW_NUMBER keeps the strictest method per Chinook track.
+--   1. name match: a candidate with the same live flag as the Chinook track
+--      first (int_spotify_lookup keeps one live and one studio candidate per
+--      key), then exact key (method_rank 1) before normalized key (2).
+--      ROW_NUMBER keeps one candidate per Chinook track.
 --   2. gate 1, duration: |chinook ms - spotify ms| > 10,000  -> 'duration'
 --   3. gate 2, live on one side only                         -> 'live_mismatch'
+--      live = the album title OR the end of the track name says live, the same
+--      rule on both sides. The name part matters: track_name_key takes a bare
+--      live marker ("- Ao Vivo", "(Live)") out of the key, so the flag is the
+--      only place where that marker still counts.
 --      (duration is checked first; if both fail, 'duration' is recorded)
 --   4. is_matched = a name match that passed both gates. match_method is set
 --      only then; a rejected match keeps spotify_track_id, duration_diff_ms and
@@ -27,7 +33,8 @@ with chinook as (
         {{ artist_key('ar.artist_name') }}           as artist_key,
         nullif(lower(trim(t.track_name)), '')        as name_key_exact,
         {{ track_name_key('t.track_name') }}         as name_key_normalized,
-        {{ is_live_text('al.album_title') }}         as chinook_is_live
+        {{ is_live_text('al.album_title') }}
+            or {{ track_name_is_live('t.track_name') }}   as chinook_is_live
     from {{ ref('stg_tracks') }} as t
     join {{ ref('stg_albums') }} as al on al.album_id = t.album_id
     join {{ ref('stg_artists') }} as ar on ar.artist_id = al.artist_id
@@ -40,23 +47,19 @@ lookup as (
         l.artist_key,
         l.spotify_track_id,
         l.duration_ms,
-        s.album_name                                 as spotify_album_name,
-        {{ is_live_text('s.album_name') }}
-            or {{ is_live_text("regexp_extract(s.track_name, ' - (.*)$', 1)") }}
-                                                     as spotify_is_live
+        l.is_live                                    as spotify_is_live
     from {{ ref('int_spotify_lookup') }} as l
-    join {{ ref('int_spotify_tracks') }} as s on s.spotify_track_id = l.spotify_track_id
 ),
 
 name_matches as (
-    select c.track_id, 1 as method_rank, l.*
+    select c.track_id, c.chinook_is_live, 1 as method_rank, l.*
     from chinook as c
     join lookup as l
         on l.match_method = 'exact'
        and l.name_key = c.name_key_exact
        and l.artist_key = c.artist_key
     union all
-    select c.track_id, 2 as method_rank, l.*
+    select c.track_id, c.chinook_is_live, 2 as method_rank, l.*
     from chinook as c
     join lookup as l
         on l.match_method = 'normalized'
@@ -69,7 +72,12 @@ best_name_match as (
     from (
         select
             *,
-            row_number() over (partition by track_id order by method_rank) as rn
+            row_number() over (
+                partition by track_id
+                order by
+                    case when spotify_is_live = chinook_is_live then 0 else 1 end,
+                    method_rank
+            ) as rn
         from name_matches
     ) as ranked
     where rn = 1
