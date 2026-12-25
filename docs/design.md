@@ -1,6 +1,6 @@
 # Music store star schema: design
 
-Written before any dbt code (P3 part A, step 1), and before looking at the target design in the plan. Updated at the P3 merge where the code differs: see "Design vs implementation".
+Written before any dbt code (P3 part A, step 1), and before looking at the target design in the plan. Updated at the P3 merge where the code differs (see "Design vs implementation"), and after the P3 stretch tasks: Spotify track matching, the point-in-time join, employee history, a unit test for the rates and an incremental line fact.
 
 ## Questions the model must answer
 
@@ -15,13 +15,15 @@ Two facts, because the questions need two different grains.
 
 | Fact | Grain (one row per ...) | Rows | Measures | Keys | Answers |
 |---|---|---|---|---|---|
-| `fct_invoice` | one invoice | 412 | `total_usd`, `total_eur`, `usd_per_eur`, `rate_date`, `line_count`, `distinct_track_count` | `invoice_id` (degenerate), `customer_id`, `invoice_date`, `billing_country` (degenerate) | 1, 2, 4 |
-| `fct_invoice_line` | one invoice line (one track on one invoice) | 2,240 | `unit_price_usd`, `quantity`, `amount_usd` | `invoice_line_id`, `invoice_id` (degenerate), `track_id`, `customer_id`, `invoice_date` | 3 |
+| `fct_invoice` | one invoice | 412 | `total_usd`, `total_eur`, `usd_per_eur`, `rate_date`, `line_count`, `distinct_track_count` | `invoice_id` (degenerate), `customer_key` (version at the sale), `customer_id`, `sales_rep_employee_key`, `sales_rep_employee_id`, `invoice_date`, `billing_country` (degenerate) | 1, 2, 4 |
+| `fct_invoice_line` | one invoice line (one track on one invoice), incremental | 2,240 | `unit_price_usd`, `quantity`, `amount_usd` | `invoice_line_id`, `invoice_id` (degenerate), `track_id`, `customer_id`, `invoice_date` | 3 |
 
 Extra columns on `fct_invoice`:
 - `rate_date`: the date of the rate that was actually used. It makes the as-of rule visible and testable: the plan expects 122 invoices where `rate_date <> invoice_date` (checked against the calendar: 122 invoices fall on a weekend or an ECB/TARGET holiday).
 - `line_count` and `distinct_track_count`: number of lines and of different tracks on the invoice. Today they are equal on all 412 invoices (no track twice on one invoice); invoices have 1, 2, 4, 6, 9 or 14 lines.
 - `billing_country`: the country written on the invoice (see question 4).
+- `customer_key`: the customer version valid on the invoice date (see "Point-in-time join").
+- `sales_rep_employee_key` and `sales_rep_employee_id`: the support rep as at the sale (see "Sales rep with history").
 
 Why two and not one:
 - Question 2 is about invoices: `AVG(total)` must be over 412 invoices. On the line grain, an average over lines is the average line, not the average invoice.
@@ -36,13 +38,16 @@ Money is `DECIMAL`, not `DOUBLE` (P1 lesson: 37.620000000000005).
 
 | Dimension | Grain (one row per ...) | Rows | Main attributes |
 |---|---|---|---|
-| `dim_customer` | one version of a customer (SCD type 2) | 59 after the first build, 61 after the simulated second load | `customer_key` (surrogate), `customer_id`, name, `city`, `country`, `valid_from`, `valid_to`, `is_current` |
+| `dim_customer` | one version of a customer (SCD type 2) | 59 after the first build, 61 after the simulated second load | `customer_key` (surrogate), `customer_id`, name, `city`, `country`, `support_rep_id`, `valid_from`, `valid_to`, `is_current`, `version_number`, `is_valid_from_assumed`, `snapshot_valid_from` |
+| `dim_employee` | one version of an employee (SCD type 2) | 8 | `employee_key` (surrogate), `employee_id`, `full_name`, `title`, `reports_to`, `valid_from`, `valid_to`, `is_current`, `is_valid_from_assumed`, `snapshot_valid_from` |
 | `dim_track` | one track | 3,503 | `track_id` (natural key, no history), track name, `album_title`, `artist_name`, `genre_name`, `media_type_name` |
 | `dim_date` | one calendar day | 1,826 (2009-01-01 to 2013-12-31) | `date_key`, `date_day`, `year`, `quarter`, `month`, `month_start`, `day_of_week_iso`, `is_weekend` |
+| `dim_track_spotify` | one track (the grain of `dim_track`) | 3,503 | `track_id`, `is_matched`, `match_method`, `rejected_reason`, `spotify_track_id`, `popularity`, audio features (see "Track matching") |
 
 - Album, artist, genre and media type are flattened into `dim_track` (a star, not a snowflake). Every track has an album, genre and media type (checked: 0 NULLs), and artist comes through the album.
 - `dim_date` has every calendar day, not only days with sales, so a month with no sales would still show up as 0.
-- Employee (support rep) is not needed for the four questions, so it is left out for now.
+- Employee (support rep) is not needed for the four questions. It was added later as `dim_employee`, with history (see "Sales rep with history").
+- `dim_track_spotify` is a separate table with the grain of `dim_track`, not new columns on it: its attributes come from another source with another lifecycle (a one-off public snapshot), and most tracks have none.
 
 ## Exchange rate: where it lives and which rate counts
 
@@ -89,6 +94,19 @@ Cost: the join makes every (day, earlier rate) pair, about 1,826 x 1,303 / 2, ro
 Ties: `stg_rates` has one row per `rate_date` (tested `unique`), so `ORDER BY r.rate_date DESC` has no ties and the result is deterministic.
 
 Tests on `int_rates_daily`: `unique` and `not_null` on `date_day`; `usd_per_eur` and `rate_date` not NULL; `rate_date <= date_day`; `date_day - rate_date` between 0 and 4 days (the longest ECB gap is Easter, Thursday to Monday); row count equal to the calendar (1,826). The inner join drops a day that has no earlier rate at all, and the row count test catches that.
+
+**Unit test** (`models/intermediate/_unit_tests.yml`). The plan names `int_invoice_rates` (one row per invoice). Here the as-of rule lives in `int_rates_daily` (one row per day), so the test feeds fixed rows of `dim_date` and `stg_rates` into the model and compares the output with expected rows:
+
+| Day | Kind | Expected rate_date |
+|---|---|---|
+| 2010-03-03 | working day (Wednesday) | 2010-03-03, its own rate |
+| 2010-03-06 | Saturday | 2010-03-05, Friday |
+| 2010-04-05 | holiday (Easter Monday; Good Friday 04-02 has no rate either) | 2010-04-01, Thursday |
+
+The input has two traps: a rate on the day before the working day (2010-03-02) and a rate after the Saturday (2010-03-08). The data tests check the real data (`rate_date <= date_day`, at most 4 days old, control values). The unit test checks the logic on days chosen on purpose, independent of what the warehouse holds.
+
+Proof: with `<=` changed to `<` in the join, the test fails. The working day gets 2010-03-02 / 1.3640 instead of its own rate 2010-03-03 / 1.3600. Saturday and the holiday stay correct, which shows why the working day must be in the test: only the "on the day itself" case tells `<=` and `<` apart.
+
 - `fct_invoice` stores `usd_per_eur`, `rate_date` and `total_eur` as columns, filled at build time from `int_rates_daily` on the invoice date.
 
 Why a column in the fact and not a separate rate dimension: the rate is a fact about the sale (fixed at the moment of the sale, used together with the amount), not something we slice by. With the EUR amount in the fact, question 1 is a plain `SUM` with no extra join, and nobody can accidentally join on the wrong date or skip the as-of rule. A separate daily rate table still exists (`int_rates_daily`) for anyone who needs it.
@@ -111,43 +129,112 @@ A customer can move. "At the time of sale" means the country the customer had **
 - With SCD type 2 (part D), every change creates a new version with `valid_from` / `valid_to`, and the fact would point to the version that was valid on the invoice date. But SCD2 only knows history from the moment the snapshot starts (see the limitation below): for the invoices from 2009 to 2013 it knows nothing.
 - **Decision: question 4 is answered with `fct_invoice.billing_country`.** `Invoice.BillingCountry` is written by the source system on the invoice at the moment of the sale and never changes afterwards. It is event-time data: it does not depend on when our pipeline started watching. In today's data it equals `Customer.Country` on all 412 invoices (checked: 0 differences).
 - Caveat: a billing country is not always where the customer lives (someone can pay with an address abroad). For "country at the time of sale" it is still the best evidence the data has.
-- `customer_key` (SCD2) is meant for customer attributes and for sales after the snapshot started; for those, `billing_country` and the SCD2 country can be compared as a data quality check. The facts do not carry it yet (see "Design vs implementation").
+- `customer_key` (SCD2) is meant for customer attributes and for sales after the snapshot started; for those, `billing_country` and the SCD2 country can be compared as a data quality check. Since the point-in-time stretch `fct_invoice` carries it, but for 2009-2013 it rests on the 1900-01-01 assumption (see "Point-in-time join"), so question 4 stays on `billing_country`.
 
 ## What the model cannot answer
 
 1. **Profit or margin.** Chinook has selling prices, but no cost price or royalties, so there is no cost to subtract.
 2. **Anything within a day.** `InvoiceDate` has no time (every invoice is at 00:00:00), so sales per hour or the order of sales within a day are not possible.
-3. **Customer country at the time of sale from customer history (SCD2), for 2009-2013.** The dbt snapshot runs for the first time in December 2026, so the first version of every customer gets `valid_from` = December 2026. All invoices are from 2009 to 2013, before any version existed: the as-of join finds no version that was valid then. Falling back to the first version would give the customer's country as of December 2026, which is exactly the "current country" that question 4 tries to avoid. SCD2 records history only from the moment it starts; it cannot rebuild the past. (Setting the first `valid_from` to 1900-01-01 would hide this, but it would claim, without evidence, that the customer always lived there.) This is why question 4 uses `billing_country`.
+3. **Customer country at the time of sale from customer history (SCD2), for 2009-2013.** The dbt snapshot runs for the first time in December 2026, so the first version of every customer gets `valid_from` = December 2026. All invoices are from 2009 to 2013, before any version existed: the as-of join finds no version that was valid then. Falling back to the first version would give the customer's country as of December 2026, which is exactly the "current country" that question 4 tries to avoid. SCD2 records history only from the moment it starts; it cannot rebuild the past. (Setting the first `valid_from` to 1900-01-01 would hide this, but it would claim, without evidence, that the customer always lived there.) The point-in-time stretch does exactly that, on purpose and marked as an assumption (`is_valid_from_assumed`), so that every invoice has a `customer_key`. It does not rebuild the past either. This is why question 4 uses `billing_country`.
 4. (bonus) **What customers actually paid in euros.** Every price is in USD. The EUR amounts are a conversion at the ECB reference rate, not the amount a European customer was charged.
 
-## Design vs implementation (state at the P3 merge)
+## Design vs implementation (updated after the P3 stretch)
 
-The first version of this design had the facts carry surrogate keys (`customer_key`, `date_key`). The code that was built carries natural keys instead. This is the actual state:
+The first version of this design had the facts carry surrogate keys (`customer_key`, `date_key`). The code built at the merge carried natural keys instead; `customer_key` came later with the point-in-time stretch. This is the actual state:
 
 | Fact column | Designed | Built | Join |
 |---|---|---|---|
-| customer | `customer_key` (version valid on the invoice date) | `customer_id` | `dim_customer` on `customer_id` **and** `is_current` |
+| customer | `customer_key` (version valid on the invoice date) | `fct_invoice`: `customer_key` and `customer_id` (point-in-time join, see below); `fct_invoice_line`: `customer_id` | `dim_customer` on `customer_key` (as at the sale), or on `customer_id` **and** `is_current` (today) |
 | date | `date_key` | `invoice_date` (DATE) | `dim_date` on `date_day` |
 
-- **`customer_key` is not in the facts yet.** `dim_customer` is SCD2 and has `customer_key` (surrogate per version, from `customer_id` + `dbt_valid_from`). But its history starts in December 2026, so a point-in-time join (`valid_from <= invoice_date and invoice_date < valid_to`) finds no version for the 2009-2013 invoices (limitation 3 above, in "What the model cannot answer"). The interval is half-open, not `BETWEEN`: a closed version's `valid_to` equals the next version's `valid_from`, so `BETWEEN` would match both versions at that instant. `customer_key` comes with the stretch "point-in-time join", which has to decide what an invoice from before the first snapshot points to.
-- **Until then, join on `customer_id` AND `is_current`.** On `customer_id` alone the join fans out, one row per version. After the simulated second load (two changed customers) that gives 426 rows and 2,405.84 USD instead of 412 and 2,328.60 (`scripts/check_second_load.sql`).
+- **`customer_key` is in `fct_invoice` since the point-in-time join stretch.** The join is half-open, not `BETWEEN`: a closed version's `valid_to` equals the next version's `valid_from`, so `BETWEEN` would match both versions at that instant. It finds a version for the 2009-2013 invoices only because of the 1900-01-01 assumption (see "Point-in-time join"). `fct_invoice_line` still carries `customer_id` only.
+- **For today's attributes, join on `customer_id` AND `is_current`.** On `customer_id` alone the join fans out, one row per version. After the simulated second load (two changed customers) that gives 426 rows and 2,405.84 USD instead of 412 and 2,328.60 (`scripts/check_second_load.sql`).
 - **`date_key` stays in `dim_date` only.** The facts carry the date itself. A DATE is readable, typed and portable to Snowflake, and joining on it needs no conversion. `date_key` (yyyymmdd) is there for tools that expect an integer key.
-- **Tests on the natural keys:** `not_null` and `relationships` from `customer_id` (both facts) to `dim_customer.customer_id`, and from `invoice_date` to `dim_date.date_day`; `not_null` on `billing_country`. `customer_id` repeats per version in `dim_customer`, which does not bother `relationships`: it only looks for child values with no match at all. It checks that the customer exists in some version, not that it is current.
+- **Tests on the natural keys:** `not_null` and `relationships` from `customer_id` (both facts) to `dim_customer.customer_id`, and from `invoice_date` to `dim_date.date_day`; `not_null` on `billing_country`. Since the stretch also `not_null` and `relationships` on `customer_key` and `sales_rep_employee_key`, plus singular tests for the point-in-time path. `customer_id` repeats per version in `dim_customer`, which does not bother `relationships`: it only looks for child values with no match at all. It checks that the customer exists in some version, not that it is current.
+
+## Point-in-time join (P3 stretch)
+
+`fct_invoice` now carries `customer_key`: the version of the customer that was valid on the invoice date.
+
+```sql
+left join dim_customer as c
+    on  c.customer_id = i.customer_id
+    and c.valid_from <= cast(i.invoice_date as timestamp)
+    and cast(i.invoice_date as timestamp) < c.valid_to
+```
+
+- **The problem.** The snapshot first ran in December 2026, so every first version started then. All 412 invoices are from 2009 to 2013, before any version existed, and the join found nothing (limitation 3 in "What the model cannot answer").
+- **The rule.** The first version of every customer is valid from **1900-01-01**. Later versions keep the snapshot's `dbt_valid_from`. `is_valid_from_assumed` marks the rows where the rule is used, and `snapshot_valid_from` keeps the original date.
+- **Why 1900-01-01 is an assumption, not a fact.** We know what a customer looked like from the first snapshot on. Before that we know nothing: the customer may have lived somewhere else in 2009. Moving the start to 1900 claims, without evidence, that the oldest version we have was also true for the whole time before it. The date itself means nothing either. It is only "earlier than any invoice". A change we saw happen (customer 1 moving to Porto in the second load) is a fact, so later versions keep their real start. This is why `billing_country` stays the evidence for question 4: it was written on the invoice at the time of sale, and it does not depend on this assumption. Today both give the same countries, because no customer changed between 2009 and the first snapshot that we know of.
+- **customer_key is still computed from `dbt_valid_from`, not from the changed `valid_from`.** A key built from the changed date would still be unique today, but it would depend on the rule. If the rule moved (to 2000-01-01, or to a real start date from a CRM), every first-version key would get a new hash, and every fact row that stored the old key would point to nothing. `dbt_valid_from` never changes once the snapshot wrote it, so the key stays stable and can always be traced back to its snapshot row.
+- **Result** (after the simulated second load, where customer 1 moved from Brazil to Portugal): 412 invoices, 2,328.60 USD, every invoice has a `customer_key`.
+
+| Country | By the version valid at the sale | By the current version (`is_current`) |
+|---|---|---|
+| Brazil | 35 invoices, 190.10 | 28 invoices, 150.48 |
+| Portugal | 14 invoices, 77.24 | 21 invoices, 116.86 |
+
+  Customer 1's 7 invoices (39.62 USD) are from 2009 to 2013, when the version said Brazil. The current version moves them to Portugal, which is exactly what question 4 must avoid.
+- **Tests:** `customer_key` is `not_null` and has a `relationships` test to `dim_customer`. A singular test (`assert_fct_invoice_customer_version_valid`) checks that the version belongs to the invoice's own customer and that the invoice date falls inside its interval. `relationships` alone only checks that the key exists somewhere. Two `expression_is_true` on `dim_customer` check that the 1900 date is on the first version and only there. The existing test checks no gaps, no overlaps and one current version per customer.
+
+## Sales rep with history (P3 stretch)
+
+- **`dim_employee`**: SCD type 2 on the snapshot `snap_employees` (check strategy, explicit `check_cols`, `hard_deletes: invalidate`), built the same way as `dim_customer`. First version valid from 1900-01-01 (the same assumption, `is_valid_from_assumed`). `employee_key` comes from `employee_id` + `snapshot_valid_from`, the current version has `valid_to` = 9999-12-31, and a test checks one current version per employee with no gaps or overlaps.
+- **The path to the sales rep.** Chinook has no rep on the invoice. The rep belongs to the customer (`Customer.SupportRepId`). So `fct_invoice` gets the rep in two point-in-time steps, both on the invoice date:
+
+  invoice → customer version valid on the invoice date → its `support_rep_id` → employee version valid on the invoice date
+
+  - `support_rep_id` from the **current** customer would move a customer's old sales to their new rep, if the rep changed.
+  - The **current** employee would show today's title or manager on a sale from 2010.
+- **Columns on `fct_invoice`:** `sales_rep_employee_key` (`not_null`, `relationships` to `dim_employee`) and `sales_rep_employee_id`. A singular test (`assert_fct_invoice_sales_rep_valid`) checks the whole path: the employee is the rep of the customer version, and the employee version is valid on the invoice date.
+- **Result** (`analyses/revenue_per_sales_rep.sql`):
+
+| Sales rep | Invoices | USD |
+|---|---|---|
+| Jane Peacock | 146 | 833.04 |
+| Margaret Park | 140 | 775.40 |
+| Steve Johnson | 126 | 720.16 |
+
+  Together 412 invoices and 2,328.60. Every invoice has a rep.
+- **Same limitation as for customers.** The employee history starts with the first snapshot, so for 2009 to 2013 every employee is their first version (assumed). If a rep was promoted in 2011, this model cannot know.
+
+## Incremental fct_invoice_line (P3 stretch)
+
+- **Config:** `materialized = 'incremental'`, `unique_key = 'invoice_line_id'`, `incremental_strategy = 'delete+insert'`, `on_schema_change = 'fail'`.
+- **Filter on later runs:** `where invoice_date >= (select max(invoice_date) from {{ this }})`. `>=` and not `>`: lines that arrive later for the newest day already in the table are still taken. Those lines are processed again on every run, and `delete+insert` on `invoice_line_id` first deletes the rows with the same key, so a line is never duplicated.
+- **`delete+insert`, not `merge`:** the same behaviour on DuckDB and on Snowflake (P4).
+- **Result:** `--full-refresh` followed by two normal runs. All three times 2,240 rows, 2,240 distinct `invoice_line_id` and 2,328.60. A normal run processes 1 line (the only line on 2013-12-22). The existing tests (`unique` on `invoice_line_id`, `equal_rowcount` with `stg_invoice_lines`, the reconciliation with raw) prove that no line was lost or doubled.
+
+**What the filter misses when an old line is corrected in the source.**
+- The filter only looks at the newest invoice date. A correction of an **older** line (a new price, quantity or track on an invoice from 2009) is never selected again, so the table keeps the old value. A **deleted** line is never removed either, because `delete+insert` only deletes keys that are in the new batch.
+- Checked: setting line 1 (invoice 1, 2009-01-01) to 9.99 in `raw.InvoiceLine` and running the model normally left the fact at 0.99, while `stg_invoice_lines` showed 9.99. **No test failed:** the reconciliation compares with `raw.Invoice.Total`, which did not change. Only `--full-refresh` brought the 9.99 in.
+- The real cause: Chinook has no "last modified" column. A filter on the business date (`invoice_date`) can only find new invoices, not changed ones.
+- Options:
+  1. `dbt build --full-refresh` on a schedule. Cheap here: 2,240 rows.
+  2. A lookback window (`invoice_date >= max - N days`). It catches corrections within N days, and nothing older.
+  3. An `updated_at` column in the source, filtered on instead of `invoice_date`. This is the proper fix, but the source has to provide it.
+  4. A test that compares the fact with staging line by line. It catches the drift, but it reads the whole table on every run, which costs what incremental was meant to save.
+- At this size, incremental saves nothing. It is here to learn the pattern and its limits.
 
 ## Diagram
 
 ```mermaid
 erDiagram
     dim_date ||--o{ fct_invoice : "invoice_date = date_day"
-    dim_customer ||--o{ fct_invoice : "customer_id (+ is_current)"
+    dim_customer ||--o{ fct_invoice : "customer_key (version at sale)"
+    dim_employee ||--o{ fct_invoice : "sales_rep_employee_key (version at sale)"
     dim_date ||--o{ fct_invoice_line : "invoice_date = date_day"
     dim_customer ||--o{ fct_invoice_line : "customer_id (+ is_current)"
     dim_track ||--o{ fct_invoice_line : "track_id"
+    dim_track ||--|| dim_track_spotify : "track_id (same grain)"
     int_rates_daily ||..o{ fct_invoice : "rate on or before invoice date (build time)"
 
     fct_invoice {
         int invoice_id "grain: one invoice"
+        string customer_key "version valid at sale"
         int customer_id
+        string sales_rep_employee_key "version valid at sale"
+        int sales_rep_employee_id
         date invoice_date
         string billing_country
         decimal total_usd
@@ -158,7 +245,7 @@ erDiagram
         int distinct_track_count
     }
     fct_invoice_line {
-        int invoice_line_id "grain: one invoice line"
+        int invoice_line_id "grain: one invoice line (incremental)"
         int invoice_id
         int track_id
         int customer_id
@@ -171,7 +258,9 @@ erDiagram
         string customer_key "one version of a customer (surrogate)"
         int customer_id
         string country
-        timestamp valid_from
+        int support_rep_id
+        timestamp valid_from "1900-01-01 for first version (assumed)"
+        bool is_valid_from_assumed
         timestamp valid_to
         bool is_current
     }
@@ -180,6 +269,22 @@ erDiagram
         string album_title
         string artist_name
         string genre_name
+    }
+    dim_employee {
+        string employee_key "one version of an employee (surrogate)"
+        int employee_id
+        string full_name
+        string title
+        timestamp valid_from
+        timestamp valid_to
+        bool is_current
+    }
+    dim_track_spotify {
+        int track_id "one Chinook track"
+        bool is_matched
+        string match_method
+        string spotify_track_id "only when matched"
+        int popularity "at dataset export time"
     }
     dim_date {
         date date_day "one calendar day"
@@ -418,7 +523,8 @@ Album title is not used as a general second signal (only 83 of the 354 duration-
 The cases are in `check_name_keys` (cases 12 and 28 to 43), added before the macro changed: 10 of them failed with the old macro. Case 44 ("Tren al Sur (En Vivo)") came with the fix of the live word list (point 5); 44 cases in total.
 
 ### Output and tests
-- **`dim_track_spotify`**: 3,503 rows, `int_track_matched` joined to `int_spotify_tracks` for the Spotify attributes. They are NULL when `is_matched = false`.
+- **`dim_track_spotify`**: 3,503 rows, `int_track_matched` joined to `int_spotify_tracks` for the Spotify attributes. Built: 363 rows with `popularity`, 3,140 without, 120 of them name matches rejected by a gate. The attributes are NULL when `is_matched = false`, and so is `spotify_track_id`, so nobody joins a rejected release (another recording) by accident; `int_track_matched` keeps the rejected id for the audit. Tests: `equal_rowcount` with `dim_track`, `track_id` unique with a relationship to `dim_track`, `(popularity is not null) = is_matched`, the same for `spotify_track_id`, and `popularity` between 0 and 100.
+- **What `popularity` means.** Spotify's 0-100 score of the one release the lookup picked, at the moment the public dataset was exported (the maximum over the release's genre rows). It describes the release on Spotify on that date, not the recording over time and not Chinook sales. It is a plain type 1 attribute because the snapshot is one-off and never reloaded, so there is no history to keep. It must never be used to explain 2009-2013 revenue: a value that changes and explains sales at the time of sale would need SCD2.
 - Several Chinook tracks may share one Spotify track (8 Spotify tracks among the 363 accepted matches). Grain stays per Chinook track, and money is never joined through it, so this cannot fan out revenue.
 - **Tests:**
   - `int_track_matched.track_id` unique, and `equal_rowcount` with `stg_tracks` (3,503). `stg_tracks`, not `dim_track`: an intermediate model does not depend on a mart, so the Chinook side is built from the staging models.
