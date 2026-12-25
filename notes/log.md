@@ -570,3 +570,36 @@
 - Finish the main stretch task: `dim_track_spotify` (3,503 rows; Spotify columns NULL for unmatched and
   rejected tracks), and answer what `popularity` means in that table.
 - Then the short stretch tasks: point-in-time join (3 h), dbt unit test for the rate model (2 h).
+
+## Day 7 (Fri 25 Dec 2026)
+
+**Goals**
+- [x] `dim_track_spotify`, the last part of the main stretch task
+- [x] Short stretch tasks: point-in-time join, `dim_employee`, unit test for the rates, incremental
+  `fct_invoice_line`
+- [ ] P3 stretch pull request
+
+**Done**
+- Decision on `popularity` in `dim_track_spotify`: Spotify's score (0 to 100) of the one release the
+  lookup picked, at the moment the dataset was exported. Type 1 is fine because the file is loaded once.
+  It never explains the 2009-2013 sales. If it were loaded every day, it would be a fact table with one
+  row per track per day, not SCD2.
+- `dim_track_spotify`: 3,503 rows, 363 with Spotify attributes, 120 rejected matches without them.
+- Point-in-time join: `customer_key` on `fct_invoice`, first versions valid from 1900-01-01 (assumption,
+  marked by `is_valid_from_assumed`). Brazil 35 / 190.10 and Portugal 14 / 77.24 at the time of sale.
+- `dim_employee` with history and the sales rep on `fct_invoice`: 146 / 140 / 126 invoices, 2,328.60 USD.
+- Unit test for `int_rates_daily`: working day, Saturday, holiday. Fails when `<=` becomes `<`.
+- `fct_invoice_line` incremental: 2,240 rows and 2,328.60 on every run.
+- Review (by Claude): PASS=197 from an empty database (59 customer versions), after the second load (61)
+  and on a third run (61). Broken on purpose: rejected matches with attributes, current customer instead of
+  the version at the sale, no 1900 rule, `append` instead of `delete+insert`; each fails the right test.
+  A changed rep and a new employee title after the sale leave the old sales with the old rep and title.
+- Five review questions answered without the code (`notes/answers.md`, "P3 stretch"), and the point-in-time
+  condition written from memory: correct.
+
+**Learned**
+- An incremental model with a business date filter fails in two ways: a late line on an old invoice is
+  missing and the tests fail; a corrected old line keeps its old value, and a corrected `TrackId` passes
+  every test because no count and no sum changes.
+
+**Got stuck on**

@@ -310,3 +310,48 @@ next table from being rebuilt. If `int_rates_daily` were a table, the skip would
 its last good state and the bad staging would have stopped there. The trade-off: a view is always
 fresh, also when it is wrong; a table keeps the last good state, also when it is stale.
 
+## P3 stretch
+
+Review questions before the pull request, answered without looking at the code.
+
+### 1. A customer moves on 10 March at noon. Which version do the invoices of 10 and 11 March get, and what would BETWEEN change?
+
+The invoice of 10 March is compared as 10 March 00:00, so it gets the old version, even if it was
+issued in the afternoon. The invoice of 11 March gets the new one. In practice a version starts when the
+snapshot sees the change, not when the customer moved: with a nightly snapshot at 02:00, the invoice of
+11 March still gets the old version.
+
+`BETWEEN` changes nothing here. It matters only when a version boundary falls exactly on 00:00:00: the
+invoice of that day then matches both versions, its revenue counts twice, and `unique` on `invoice_id`
+fails.
+
+### 2. Why is customer_key not a hash of valid_from?
+
+`valid_from` is our rule, not data. If the rule changed, every first version would get a new hash.
+Everything that stored the old key (an incremental model, an export, a BI cache) would point to nothing:
+`relationships` would fail, or rows would silently drop out of an inner join. `fct_invoice` is rebuilt on
+every run, so it would not break itself. The danger is outside it.
+
+### 3. The customer's rep changes in 2027. How does an invoice from 2010 still find the old rep?
+
+Through the customer version valid in 2010 (the first version, from 1900 until the change in 2027). It
+still has the old `support_rep_id`, and from there to the employee version valid in 2010. This works only
+because `support_rep_id` is in `check_cols` of the snapshot.
+
+### 4. The source corrects an old line, then a new line arrives on an old invoice. When do the tests fail?
+
+Checked on a copy of the database. The incremental filter misses both:
+
+| Change in the source | Result |
+|---|---|
+| New line on an old invoice | `equal_rowcount` fails |
+| Price corrected on the line only | `assert_fct_invoice_lines_add_up` fails (added in review) |
+| Price corrected on the line and the invoice total | `assert_facts_reconcile` fails |
+| `TrackId` corrected | nothing fails |
+
+The tests compare counts and sums, so a correction that changes neither passes silently.
+
+### 5. Why does the unit test need a working day, when Saturday and the holiday are the harder cases?
+
+Saturday and the holiday have no rate of their own, so `<=` and `<` give the same result. Only a day with
+its own rate tells the two operators apart, and that is the boundary of the rule "on or before the day".
