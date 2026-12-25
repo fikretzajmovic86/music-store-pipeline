@@ -22,3 +22,156 @@ models:
       - name: usd_per_eur
         description: "USD per 1 EUR, DECIMAL(10,4). EUR amount = USD amount / usd_per_eur."
         data_tests: [not_null]
+
+  - name: int_spotify_tracks
+    description: >
+      One row per Spotify track (89,741), from stg_spotify_tracks (114,000:
+      one row per track and genre, plus 450 exact copies). Descriptive columns
+      are taken once (they are identical within an id, see
+      assert_spotify_descriptive_columns_constant); popularity = max over the
+      track's rows, popularity_min shows the spread (720 tracks differ).
+    data_tests:
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "popularity_min <= popularity"
+    columns:
+      - name: spotify_track_id
+        data_tests: [unique, not_null]
+      - name: genre_count
+        description: "Number of genres the track was collected under (1 to 9)."
+
+  - name: int_spotify_track_artists
+    description: >
+      One row per (Spotify track, artist): artists split on ';' (123,424 rows
+      from 89,740 tracks; the track without artists gives no row). Carries the
+      match keys, built with the macros track_name_key and artist_key, the
+      same ones Chinook uses.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [spotify_track_id, artist_key]
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [spotify_track_id, artist_position]
+    columns:
+      - name: spotify_track_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('int_spotify_tracks')
+                field: spotify_track_id
+      - name: artist_name
+        description: "One artist, trimmed. After a correct split on ';' it can never contain ';'."
+        data_tests:
+          - dbt_utils.expression_is_true:
+              arguments:
+                expression: "not like '%;%'"
+      - name: artist_key
+        data_tests: [not_null]
+      - name: name_key_normalized
+        description: "track_name_key(track_name). NULL when the name normalizes to '' (never '')."
+        data_tests:
+          - dbt_utils.expression_is_true:
+              arguments:
+                expression: "<> ''"
+
+  - name: int_spotify_lookup
+    description: >
+      One row per (match_method, name_key, artist_key, is_live): the single
+      Spotify track a Chinook track with that name and artist is matched to,
+      once for a live and once for a studio recording. Chosen by: no removed
+      version suffix first, then higher popularity, then smaller
+      spotify_track_id. release_count = number of candidates.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [match_method, name_key, artist_key, is_live]
+    columns:
+      - name: match_method
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["exact", "normalized"]
+      - name: name_key
+        data_tests: [not_null]
+      - name: artist_key
+        data_tests: [not_null]
+      - name: is_live
+        data_tests: [not_null]
+      - name: spotify_track_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('int_spotify_tracks')
+                field: spotify_track_id
+
+  - name: int_track_matched
+    description: >
+      One row per Chinook track (3,503) with its Spotify match. Built from the
+      Chinook staging models (not dim_track) with the same key macros as the
+      Spotify side. A name match is accepted only if the durations differ by
+      at most 10 s and the release is live on both sides or on neither.
+      Today: 243 exact, 120 normalized, 93 rejected by duration, 27 rejected
+      as live_mismatch, 3,020 without a name match.
+    data_tests:
+      - dbt_utils.equal_rowcount:
+          arguments:
+            compare_model: ref('stg_tracks')
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "(match_method is null) = (not is_matched)"
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "not (is_matched and rejected_reason is not null)"
+      # The two gates, checked on the result and not on the code that applies
+      # them: an accepted match is never more than 10 s apart, and never live
+      # on one side only. "not is_matched or ..." makes unmatched rows pass,
+      # where duration_diff_ms and spotify_is_live are NULL. The coalesce
+      # makes a NULL on an accepted row FAIL instead of slipping through
+      # (NULL in a WHERE is not true, so the row would not be returned).
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "not is_matched or coalesce(duration_diff_ms <= 10000, false)"
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "not is_matched or coalesce(chinook_is_live = spotify_is_live, false)"
+    columns:
+      - name: track_id
+        description: "Chinook track id. Key: one row per Chinook track."
+        data_tests:
+          - unique
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_tracks')
+                field: track_id
+      - name: spotify_track_id
+        description: "The Spotify track the name matched to; kept for rejected matches too, NULL without a name match."
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('int_spotify_tracks')
+                field: spotify_track_id
+      - name: is_matched
+        data_tests: [not_null]
+      - name: match_method
+        description: "exact or normalized for accepted matches, NULL otherwise."
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["exact", "normalized"]
+      - name: rejected_reason
+        description: "duration (more than 10 s apart) or live_mismatch (live on one side only); NULL when accepted or without a name match."
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["duration", "live_mismatch"]
+      - name: name_key_normalized
+        description: "Chinook name key from track_name_key(). NULL when the name normalizes to '' (never '')."
+        data_tests:
+          - dbt_utils.expression_is_true:
+              arguments:
+                expression: "<> ''"

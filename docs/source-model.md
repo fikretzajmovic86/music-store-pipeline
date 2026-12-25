@@ -109,3 +109,21 @@ erDiagram
 - Track names contain quotes and commas; this matters when exporting to CSV in P4.
 - Not loaded: PlaylistTrack has a composite primary key (PlaylistId + TrackId), because
   neither column is unique on its own.
+
+# Second source: Spotify Tracks Dataset (`raw.spotify_tracks`)
+
+Source: `data/raw/spotify/dataset.csv` from Hugging Face (`maharshipandya/spotify-tracks-dataset`),
+loaded with `scripts/load_spotify.sql`, profiled with `scripts/profile_spotify.sql` on 23 Dec 2026.
+
+| Check | Result |
+| --- | --- |
+| Rows / distinct `track_id` / genres | 114,000 / 89,741 / 114 (1,000 rows per genre) |
+| Grain | one track listed under one genre, plus 450 exact copies (113,550 distinct track + genre) |
+| Key | none in the file; `column00` is only the row index of the export |
+| Differs inside one `track_id` | `track_genre` (16,299 ids) and `popularity` (720 ids), nothing else |
+| Nulls | one row (`column00` 65900) has no artist, album and track name |
+| Several artists | `artists` holds a list separated by `;`: 30,075 rows, 22,586 tracks |
+
+- No shared ID with Chinook: tracks can only be matched by track name and artist name.
+- The same song can have several `track_id`s (single, album, compilation).
+- Chinook is not unique by name either: 3,503 tracks, 3,345 distinct track + artist names.

@@ -473,8 +473,8 @@
 ## Day 5 (Wed 23 Dec 2026)
 
 **Goals**
-- [ ] P3 pull request: fix the review findings, merge
-- [ ] Stretch P3: start the Spotify task (second source and entity matching)
+- [x] P3 pull request: fix the review findings, merge
+- [ ] Stretch P3: start the Spotify task: download, raw load, profile, design (code on Day 6)
 
 **Done**
 - Review of the P3 pull request (by Claude): `dbt build` rebuilt from an empty database on another
@@ -484,13 +484,122 @@
 - Fixed: `not_null` and `relationships` to `dim_customer` on `customer_id` (both facts), `not_null` on
   `billing_country`. `dbt build` PASS=119; `design.md` now has "Design vs implementation" (facts carry
   `customer_id` and `invoice_date`, not `customer_key` and `date_key`).
+- P3 merged into `main` (PR #5). Week 2 checkpoint reached: build from zero, 61 customer versions after
+  the second load, seven answers written. Branch `p3-stretch` created.
+- Spotify task, raw load and profile: `scripts/load_spotify.sql` (explicit types) and
+  `scripts/profile_spotify.sql`. 114,000 rows, 89,741 track ids, 114 genres with exactly 1,000 rows each
+  (all as in the plan). The text columns match an independent CSV reader on every row.
+  The plan's reference point reproduced: 297 of 3,503 tracks match on lower + trim + first artist.
+- Spotify task, design draft in `docs/design.md`, "Track matching": rules with a failing case for each,
+  dedup in the intermediate layer, `match_method`, empty keys, duration as proof. Prototype result:
+  299 exact (any listed artist, so 2 more than the plan) + 138 normalized = 437 of 3,503 (12.5%).
 
 **Learned**
 - Good tests on the money do not protect the links: break a model on purpose, column by column, to see
   what no test watches.
 - `relationships` only looks for child values with no match, so a parent key that repeats (SCD2) is fine.
   It proves the customer exists in some version, not that the join does not fan out.
+- Grain of the Spotify file: one row per track per genre list, and not even that is unique: 450 rows are
+  exact copies (113,550 distinct track + genre). 16,299 track ids are in more than one genre, and for 720
+  the popularity differs between their rows. One row has no artist, album or track name.
+- Chinook has the same problem: 3,503 tracks, but only 3,345 distinct names per artist, so several
+  store tracks can point to one Spotify track.
+- A name match does not prove the same recording: 83 of the 437 matches differ by more than 10 seconds,
+  mostly Chinook live albums, where "live" is in the album title and not in the track name.
 
 **Got stuck on**
 
 **Tomorrow (Day 6, Thu 24 Dec)**
+- Stretch P3, Spotify task: close the open points of the design (same song or same recording, match rate
+  test), then code: macro and the two staging models first. Reference point: 297 of 3,503 tracks (8.5%).
+
+## Day 6 (Thu 24 Dec 2026)
+
+**Goals**
+- [x] Stretch P3, Spotify task: finish the design
+- [x] Code: normalization macros, `stg_spotify_tracks`, dedup, `int_track_matched`, tests
+
+**Done**
+- Design decision: the goal is the same recording, not the same song. A name match counts only within
+  10 s of duration. Only `remaster(ed)`, `mono` and `stereo` are removed as suffixes. By name 434 tracks
+  match (299 exact, 135 normalized); after the duration rule 354 (258 + 96), 10.1% of 3,503.
+- Review of the design (by Claude): all counts reproduced independently. Two findings: about 25 of the
+  354 accepted matches are still Chinook live albums matched to a studio track within 10 s, and the
+  match rate test must also look at the rate before the duration rule.
+- Both findings are in the design: a second gate rejects a pair when only one side is live (26 pairs), so
+  328 of 3,503 are accepted (242 exact + 86 normalized, 9.4%), and the match rate is measured before and
+  after the gates. Numbers reproduced independently.
+- Code, part 1: source `spotify_tracks`, `stg_spotify_tracks` (114,000 rows, 89,741 ids), macros
+  `track_name_key` and `artist_key`, and 19 name checks in `analyses/check_name_keys.sql`, all ok.
+- Suffix rule fixed: "Ruby Tuesday - Live / Remastered 2009" had the key of the studio track. The suffix
+  now stays when it also has a word such as live, demo or edit. 27 name checks, all ok; still 299 / 434.
+- Code, part 2 (dedup): `int_spotify_tracks` 89,741 rows, `int_spotify_track_artists` 123,424,
+  `int_spotify_lookup` 222,108 (111,344 exact + 110,764 normalized). Full `dbt build` PASS=144.
+- Models broken on purpose on a copy (by Claude): two rows per key, wrong grain and a missing `NULLIF`
+  each fail the right test. Splitting `artists` on "," instead of ";" passes everything: test added
+  (`artist_name` never contains ";").
+- Code, part 3: `int_track_matched`, one row per Chinook track: 242 exact + 86 normalized accepted,
+  80 rejected by duration, 26 by live mismatch, 3,069 without a name match = 3,503. Match rate test on
+  both rates, plus a warning band. Full `dbt build` PASS=159.
+- `int_track_matched` broken on purpose, seven ways (by Claude): join always true, INNER JOIN and a wrong
+  duration unit fail; a join without the artist gives a warning. Duration gate off, live gate off and
+  method order reversed passed every test, so three tests were added; each now fails the right one
+  (42 rows, 26 rows, `exact` missing). Full `dbt build` PASS=162.
+- Review of unmatched pairs (`analyses/unmatched_pairs.sql`, 20 pairs in `docs/design.md`, point 6). Rules
+  changed: a bare live marker leaves the key and becomes a flag, punctuation becomes a space, a version
+  suffix can be in brackets. Name matches 434 -> 483, accepted 328 -> 363 (243 exact + 120 normalized,
+  10.4%). 35 new accepted matches, none lost. 43 name checks ok, full `dbt build` PASS=163.
+- Review fix: `en vivo` was removed from the key but missing from the live flag (211 lookup rows counted as
+  studio). The live words are now in one place, `macros/live_words.sql`. Still 483 / 363; 44 name checks.
+  Warning band moved to 390-580 and 290-440 together with the reviewed rule change.
+
+**Learned**
+- A 100% match rate is a sign of a broken join: `ROW_NUMBER() = 1` hides the fan-out, so the row count
+  and the `unique` test stay green.
+- A later filter can hide that sign. With constant keys every track matches by name (3,503), but after
+  the duration rule only 148 are left (4%), so a 0% / 100% test on the final result stays green.
+- Seen on the real model: with a join that is always true, 290 tracks are accepted, inside the expected
+  band (260 to 400). Only the name match rate (3,503 of 3,503) shows the error.
+- Similarity is good for finding candidates to read, not for matching: two different songs score 0.945
+  ("O Que Será (À Flor Da Terra)" and "(A Flor Da Pele)"), while a pattern in the misses gave 30 matches.
+- One rule in two places drifts apart. A macro can return plain text, so a word list can live in one place.
+
+**Got stuck on**
+
+**Tomorrow (Day 7, Fri 25 Dec)**
+- Finish the main stretch task: `dim_track_spotify` (3,503 rows; Spotify columns NULL for unmatched and
+  rejected tracks), and answer what `popularity` means in that table.
+- Then the short stretch tasks: point-in-time join (3 h), dbt unit test for the rate model (2 h).
+
+## Day 7 (Fri 25 Dec 2026)
+
+**Goals**
+- [x] `dim_track_spotify`, the last part of the main stretch task
+- [x] Short stretch tasks: point-in-time join, `dim_employee`, unit test for the rates, incremental
+  `fct_invoice_line`
+- [ ] P3 stretch pull request
+
+**Done**
+- Decision on `popularity` in `dim_track_spotify`: Spotify's score (0 to 100) of the one release the
+  lookup picked, at the moment the dataset was exported. Type 1 is fine because the file is loaded once.
+  It never explains the 2009-2013 sales. If it were loaded every day, it would be a fact table with one
+  row per track per day, not SCD2.
+- `dim_track_spotify`: 3,503 rows, 363 with Spotify attributes, 120 rejected matches without them.
+- Point-in-time join: `customer_key` on `fct_invoice`, first versions valid from 1900-01-01 (assumption,
+  marked by `is_valid_from_assumed`). Brazil 35 / 190.10 and Portugal 14 / 77.24 at the time of sale.
+- `dim_employee` with history and the sales rep on `fct_invoice`: 146 / 140 / 126 invoices, 2,328.60 USD.
+- Unit test for `int_rates_daily`: working day, Saturday, holiday. Fails when `<=` becomes `<`.
+- `fct_invoice_line` incremental: 2,240 rows and 2,328.60 on every run.
+- Review (by Claude): PASS=197 from an empty database (59 customer versions), after the second load (61)
+  and on a third run (61). Broken on purpose: rejected matches with attributes, current customer instead of
+  the version at the sale, no 1900 rule, `append` instead of `delete+insert`; each fails the right test.
+  A changed rep and a new employee title after the sale leave the old sales with the old rep and title.
+- Five review questions answered without the code (`notes/answers.md`, "P3 stretch"), and the point-in-time
+  condition written from memory: correct.
+
+**Learned**
+- An incremental model with a business date filter fails in two ways: a late line on an old invoice is
+  missing and the tests fail; a corrected old line keeps its old value, and a corrected `TrackId` passes
+  every test because no count and no sum changes.
+
+**Got stuck on**

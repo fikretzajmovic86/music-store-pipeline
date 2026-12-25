@@ -85,12 +85,40 @@ models:
       - name: invoice_id
         description: "Key: one row per invoice."
         data_tests: [unique, not_null]
+      - name: customer_key
+        description: >
+          The version of the customer valid on the invoice date (point-in-time
+          join, half-open: valid_from <= invoice_date < valid_to). Join to
+          dim_customer on customer_key for the customer as they were then.
+          Works for 2009-2013 only because first versions are valid from
+          1900-01-01, an assumption (see dim_customer).
+        data_tests:
+          - not_null               # NULL = no version valid on that date
+          - relationships:
+              arguments:
+                to: ref('dim_customer')
+                field: customer_key
+      - name: sales_rep_employee_key
+        description: >
+          The support rep of the invoice as at the sale: the customer version
+          valid on the invoice date gives support_rep_id, and the employee
+          version valid on the same date gives this key. Join to dim_employee
+          on employee_key.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_employee')
+                field: employee_key
+      - name: sales_rep_employee_id
+        description: "Natural key of the support rep (from the customer version valid at the sale)."
+        data_tests: [not_null]
       - name: customer_id
         description: >
           Customer of the invoice (natural key). Join to dim_customer on
-          customer_id AND is_current for current attributes; on customer_id
-          alone it fans out (one row per version). The facts carry no
-          customer_key yet: it comes with the "point-in-time join" stretch.
+          customer_id AND is_current for today's attributes; on customer_id
+          alone it fans out (one row per version). For the customer as they
+          were at the time of sale, use customer_key.
         data_tests:
           - not_null
           # dim_customer has one row per VERSION, so customer_id repeats there.
@@ -189,14 +217,29 @@ models:
       the snapshot snap_customers. The current version has is_current = true
       and valid_to = 9999-12-31. History starts when the snapshot first ran
       (December 2026), so it cannot answer "country at the time of sale" for
-      2009-2013 sales: that uses fct_invoice.billing_country.
+      2009-2013 sales from real history. The first version of every customer
+      is valid from 1900-01-01: an ASSUMPTION (we only know the customer from
+      the first snapshot on), marked by is_valid_from_assumed. It lets
+      fct_invoice find a version for every invoice; billing_country stays the
+      evidence for the country at the time of sale.
     data_tests:
       - dbt_utils.unique_combination_of_columns:
           arguments:
             combination_of_columns: [customer_id, valid_from]
+      # The assumption sits on the first version and only there.
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "is_valid_from_assumed = (version_number = 1)"
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "is_valid_from_assumed = (valid_from = cast('1900-01-01' as timestamp))"
     columns:
       - name: customer_key
-        description: "Surrogate key per version: hash of customer_id + valid_from."
+        description: >
+          Surrogate key per version: hash of customer_id + snapshot_valid_from
+          (the snapshot's dbt_valid_from). Not from valid_from: that date is
+          changed for first versions, and a key built from it would change
+          with the rule and orphan every fact row that stored it.
         data_tests: [unique, not_null]
       - name: customer_id
         description: "Natural key of the customer. Repeats once per version."
@@ -204,7 +247,19 @@ models:
       - name: country
         description: "Country in this version (SCD2: changes create a new version)."
       - name: valid_from
-        description: "Start of this version (when the snapshot saw it first)."
+        description: >
+          Start of this version. 1900-01-01 for the first version of every
+          customer (assumption); for later versions the moment the snapshot saw
+          the change (fact).
+        data_tests: [not_null]
+      - name: snapshot_valid_from
+        description: "When the snapshot first saw this version (dbt_valid_from, unchanged). Basis of customer_key."
+        data_tests: [not_null]
+      - name: is_valid_from_assumed
+        description: "True when valid_from is the 1900-01-01 assumption, not an observed change."
+        data_tests: [not_null]
+      - name: version_number
+        description: "1 for the first version of a customer, 2 for the next, ..."
         data_tests: [not_null]
       - name: valid_to
         description: "End of this version; 9999-12-31 for the current version."
@@ -212,3 +267,76 @@ models:
       - name: is_current
         description: "True for the version valid now. Exactly one per customer (tested)."
         data_tests: [not_null]
+
+  - name: dim_track_spotify
+    description: >
+      Spotify attributes per Chinook track, one row per Chinook track (3,503),
+      the grain of dim_track. Attributes only for an accepted match
+      (is_matched, 363 tracks); NULL for the other 3,140, including the 120
+      name matches rejected by a gate. popularity is Spotify's score at the
+      time the public dataset was exported (a one-off snapshot, type 1), not a
+      measure of Chinook sales. Join to dim_track or fct_invoice_line on track_id.
+    data_tests:
+      - dbt_utils.equal_rowcount:
+          arguments:
+            compare_model: ref('dim_track')
+      # Attributes exist exactly for accepted matches: a rejected release
+      # (another recording) must never lend its numbers to the track.
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "(popularity is not null) = is_matched"
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "(spotify_track_id is not null) = is_matched"
+    columns:
+      - name: track_id
+        data_tests:
+          - unique
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_track')
+                field: track_id
+      - name: is_matched
+        data_tests: [not_null]
+      - name: popularity
+        description: "0-100, Spotify, at dataset export time. Higher = more played recently on Spotify then."
+        data_tests:
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+                max_value: 100
+              config:
+                where: "popularity is not null"
+
+  - name: dim_employee
+    description: >
+      Employee dimension, SCD type 2: one row per version of an employee, from
+      the snapshot snap_employees. Same rules as dim_customer: first version
+      valid from 1900-01-01 (assumption, is_valid_from_assumed), employee_key
+      from employee_id + snapshot_valid_from, current version valid_to =
+      9999-12-31.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [employee_id, valid_from]
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "is_valid_from_assumed = (version_number = 1)"
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "is_valid_from_assumed = (valid_from = cast('1900-01-01' as timestamp))"
+    columns:
+      - name: employee_key
+        description: "Surrogate key per version: hash of employee_id + snapshot_valid_from."
+        data_tests: [unique, not_null]
+      - name: employee_id
+        description: "Natural key of the employee. Repeats once per version."
+        data_tests: [not_null]
+      - name: valid_from
+        data_tests: [not_null]
+      - name: valid_to
+        data_tests: [not_null]
+      - name: is_current
+        data_tests: [not_null]
+
