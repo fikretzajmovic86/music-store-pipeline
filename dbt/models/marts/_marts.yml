@@ -85,12 +85,25 @@ models:
       - name: invoice_id
         description: "Key: one row per invoice."
         data_tests: [unique, not_null]
+      - name: customer_key
+        description: >
+          The version of the customer valid on the invoice date (point-in-time
+          join, half-open: valid_from <= invoice_date < valid_to). Join to
+          dim_customer on customer_key for the customer as they were then.
+          Works for 2009-2013 only because first versions are valid from
+          1900-01-01, an assumption (see dim_customer).
+        data_tests:
+          - not_null               # NULL = no version valid on that date
+          - relationships:
+              arguments:
+                to: ref('dim_customer')
+                field: customer_key
       - name: customer_id
         description: >
           Customer of the invoice (natural key). Join to dim_customer on
-          customer_id AND is_current for current attributes; on customer_id
-          alone it fans out (one row per version). The facts carry no
-          customer_key yet: it comes with the "point-in-time join" stretch.
+          customer_id AND is_current for today's attributes; on customer_id
+          alone it fans out (one row per version). For the customer as they
+          were at the time of sale, use customer_key.
         data_tests:
           - not_null
           # dim_customer has one row per VERSION, so customer_id repeats there.
@@ -189,14 +202,29 @@ models:
       the snapshot snap_customers. The current version has is_current = true
       and valid_to = 9999-12-31. History starts when the snapshot first ran
       (December 2026), so it cannot answer "country at the time of sale" for
-      2009-2013 sales: that uses fct_invoice.billing_country.
+      2009-2013 sales from real history. The first version of every customer
+      is valid from 1900-01-01: an ASSUMPTION (we only know the customer from
+      the first snapshot on), marked by is_valid_from_assumed. It lets
+      fct_invoice find a version for every invoice; billing_country stays the
+      evidence for the country at the time of sale.
     data_tests:
       - dbt_utils.unique_combination_of_columns:
           arguments:
             combination_of_columns: [customer_id, valid_from]
+      # The assumption sits on the first version and only there.
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "is_valid_from_assumed = (version_number = 1)"
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "is_valid_from_assumed = (valid_from = cast('1900-01-01' as timestamp))"
     columns:
       - name: customer_key
-        description: "Surrogate key per version: hash of customer_id + valid_from."
+        description: >
+          Surrogate key per version: hash of customer_id + snapshot_valid_from
+          (the snapshot's dbt_valid_from). Not from valid_from: that date is
+          changed for first versions, and a key built from it would change
+          with the rule and orphan every fact row that stored it.
         data_tests: [unique, not_null]
       - name: customer_id
         description: "Natural key of the customer. Repeats once per version."
@@ -204,7 +232,19 @@ models:
       - name: country
         description: "Country in this version (SCD2: changes create a new version)."
       - name: valid_from
-        description: "Start of this version (when the snapshot saw it first)."
+        description: >
+          Start of this version. 1900-01-01 for the first version of every
+          customer (assumption); for later versions the moment the snapshot saw
+          the change (fact).
+        data_tests: [not_null]
+      - name: snapshot_valid_from
+        description: "When the snapshot first saw this version (dbt_valid_from, unchanged). Basis of customer_key."
+        data_tests: [not_null]
+      - name: is_valid_from_assumed
+        description: "True when valid_from is the 1900-01-01 assumption, not an observed change."
+        data_tests: [not_null]
+      - name: version_number
+        description: "1 for the first version of a customer, 2 for the next, ..."
         data_tests: [not_null]
       - name: valid_to
         description: "End of this version; 9999-12-31 for the current version."
