@@ -98,6 +98,21 @@ models:
               arguments:
                 to: ref('dim_customer')
                 field: customer_key
+      - name: sales_rep_employee_key
+        description: >
+          The support rep of the invoice as at the sale: the customer version
+          valid on the invoice date gives support_rep_id, and the employee
+          version valid on the same date gives this key. Join to dim_employee
+          on employee_key.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_employee')
+                field: employee_key
+      - name: sales_rep_employee_id
+        description: "Natural key of the support rep (from the customer version valid at the sale)."
+        data_tests: [not_null]
       - name: customer_id
         description: >
           Customer of the invoice (natural key). Join to dim_customer on
@@ -293,4 +308,35 @@ models:
                 max_value: 100
               config:
                 where: "popularity is not null"
+
+  - name: dim_employee
+    description: >
+      Employee dimension, SCD type 2: one row per version of an employee, from
+      the snapshot snap_employees. Same rules as dim_customer: first version
+      valid from 1900-01-01 (assumption, is_valid_from_assumed), employee_key
+      from employee_id + snapshot_valid_from, current version valid_to =
+      9999-12-31.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [employee_id, valid_from]
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "is_valid_from_assumed = (version_number = 1)"
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "is_valid_from_assumed = (valid_from = cast('1900-01-01' as timestamp))"
+    columns:
+      - name: employee_key
+        description: "Surrogate key per version: hash of employee_id + snapshot_valid_from."
+        data_tests: [unique, not_null]
+      - name: employee_id
+        description: "Natural key of the employee. Repeats once per version."
+        data_tests: [not_null]
+      - name: valid_from
+        data_tests: [not_null]
+      - name: valid_to
+        data_tests: [not_null]
+      - name: is_current
+        data_tests: [not_null]
 

@@ -26,6 +26,14 @@
 --     every customer is valid from 1900-01-01 (an assumption, see dim_customer
 --     and docs/design.md). customer_id stays as well: it is the natural key,
 --     and joining on customer_id AND is_current still gives today's attributes.
+--   * sales_rep_employee_key: the support rep of the invoice, as at the sale.
+--     Chinook has no rep on the invoice: the rep belongs to the CUSTOMER
+--     (Customer.SupportRepId). So the path is two point-in-time steps:
+--       invoice -> customer version valid on the invoice date -> its support_rep_id
+--               -> employee version valid on the invoice date
+--     Taking support_rep_id from the current customer would move old sales to
+--     a customer's new rep; taking the current employee would show today's
+--     title. Both steps use the invoice date.
 --   * invoice_date joins dim_date on date_day; dim_date.date_key exists for
 --     tools that want an integer key.
 -- billing_country answers "country at the time of sale" (design).
@@ -49,14 +57,21 @@ rates as (
 ),
 
 customer_versions as (
-    select customer_key, customer_id, valid_from, valid_to
+    select customer_key, customer_id, support_rep_id, valid_from, valid_to
     from {{ ref('dim_customer') }}
+),
+
+employee_versions as (
+    select employee_key, employee_id, valid_from, valid_to
+    from {{ ref('dim_employee') }}
 )
 
 select
     i.invoice_id,
     c.customer_key,
     i.customer_id,
+    e.employee_key                         as sales_rep_employee_key,
+    c.support_rep_id                       as sales_rep_employee_id,
     i.invoice_date,
     i.billing_country,
     coalesce(l.line_count, 0)              as line_count,
@@ -74,3 +89,7 @@ left join customer_versions as c
     on  c.customer_id = i.customer_id
     and c.valid_from <= cast(i.invoice_date as timestamp)
     and cast(i.invoice_date as timestamp) < c.valid_to
+left join employee_versions as e
+    on  e.employee_id = c.support_rep_id
+    and e.valid_from <= cast(i.invoice_date as timestamp)
+    and cast(i.invoice_date as timestamp) < e.valid_to

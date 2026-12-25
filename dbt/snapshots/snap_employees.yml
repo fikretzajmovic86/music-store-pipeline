@@ -1,0 +1,32 @@
+# SCD type 2 history of employees (P3 stretch), the same pattern as
+# snap_customers: check strategy (Chinook has no "last modified" column),
+# explicit check_cols, lands in analytics_snapshots, a deleted employee gets
+# its current version closed.
+#
+# check_cols: every descriptive column of an employee. title and reports_to
+# matter most: a promotion or a new manager is history a sales report may need.
+
+snapshots:
+  - name: snap_employees
+    relation: ref('stg_employees')
+    description: "SCD2 history of stg_employees: one row per version of an employee."
+    config:
+      schema: snapshots
+      unique_key: employee_id
+      strategy: check
+      check_cols:
+        - first_name
+        - last_name
+        - title
+        - reports_to
+        - birth_date
+        - hire_date
+        - address
+        - city
+        - state
+        - country
+        - postal_code
+        - phone
+        - fax
+        - email
+      hard_deletes: invalidate
