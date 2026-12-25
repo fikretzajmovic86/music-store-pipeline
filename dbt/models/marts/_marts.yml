@@ -212,3 +212,45 @@ models:
       - name: is_current
         description: "True for the version valid now. Exactly one per customer (tested)."
         data_tests: [not_null]
+
+  - name: dim_track_spotify
+    description: >
+      Spotify attributes per Chinook track, one row per Chinook track (3,503),
+      the grain of dim_track. Attributes only for an accepted match
+      (is_matched, 363 tracks); NULL for the other 3,140, including the 120
+      name matches rejected by a gate. popularity is Spotify's score at the
+      time the public dataset was exported (a one-off snapshot, type 1), not a
+      measure of Chinook sales. Join to dim_track or fct_invoice_line on track_id.
+    data_tests:
+      - dbt_utils.equal_rowcount:
+          arguments:
+            compare_model: ref('dim_track')
+      # Attributes exist exactly for accepted matches: a rejected release
+      # (another recording) must never lend its numbers to the track.
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "(popularity is not null) = is_matched"
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "(spotify_track_id is not null) = is_matched"
+    columns:
+      - name: track_id
+        data_tests:
+          - unique
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_track')
+                field: track_id
+      - name: is_matched
+        data_tests: [not_null]
+      - name: popularity
+        description: "0-100, Spotify, at dataset export time. Higher = more played recently on Spotify then."
+        data_tests:
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+                max_value: 100
+              config:
+                where: "popularity is not null"
+
