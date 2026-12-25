@@ -1,0 +1,37 @@
+# Unit tests: fixed input rows in, expected rows out. They test the LOGIC of a
+# model, independent of the data in the warehouse. dbt runs them before the
+# model is built (dbt build), or with: dbt test --select test_type:unit
+#
+# The plan names int_invoice_rates (one row per invoice); here the rule lives
+# in int_rates_daily (one row per calendar day), so the test simulates days.
+
+unit_tests:
+  - name: int_rates_daily_takes_last_rate_on_or_before_the_day
+    description: >
+      The as-of rule on three kinds of day:
+        working day   2010-03-03 (Wednesday)       -> its own rate (rate_date = date_day)
+        Saturday      2010-03-06                   -> Friday's rate, 2010-03-05
+        holiday       2010-04-05 (Easter Monday)   -> Thursday's rate, 2010-04-01
+                                                      (Good Friday 04-02 has none either)
+      Two traps in the input: a rate the day before the working day (2010-03-02),
+      which wins if "<=" becomes "<", and a rate AFTER the Saturday
+      (2010-03-08), which must never be used: no rate from the future.
+    model: int_rates_daily
+    given:
+      - input: ref('dim_date')
+        rows:
+          - {date_day: 2010-03-03}
+          - {date_day: 2010-03-06}
+          - {date_day: 2010-04-05}
+      - input: ref('stg_rates')
+        rows:
+          - {rate_date: 2010-03-02, usd_per_eur: 1.3640}
+          - {rate_date: 2010-03-03, usd_per_eur: 1.3600}
+          - {rate_date: 2010-03-05, usd_per_eur: 1.3650}
+          - {rate_date: 2010-03-08, usd_per_eur: 1.3700}
+          - {rate_date: 2010-04-01, usd_per_eur: 1.3500}
+    expect:
+      rows:
+        - {date_day: 2010-03-03, rate_date: 2010-03-03, usd_per_eur: 1.3600}
+        - {date_day: 2010-03-06, rate_date: 2010-03-05, usd_per_eur: 1.3650}
+        - {date_day: 2010-04-05, rate_date: 2010-04-01, usd_per_eur: 1.3500}
